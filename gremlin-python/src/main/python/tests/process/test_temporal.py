@@ -308,3 +308,116 @@ class TestTemporal(object):
         assert unpacked.value == lt
         assert unpacked.generalized_relation == rel
 
+    def test_sentinel_date_round_trip(self):
+        # Regression test for G2: Java getStartTime()/getEndTime() sentinel Dates (Long.MIN_VALUE / Long.MAX_VALUE)
+        import datetime
+        from struct import pack
+
+        gb_reader = GraphBinaryReader()
+        gb_writer = GraphBinaryWriter()
+
+        for ms in (Lifetime.MIN_MILLIS, Lifetime.MAX_MILLIS):
+            wire = bytearray([0x04, 0x00]) + pack('>q', ms)
+            dt = gb_reader.read_object(wire)
+            assert isinstance(dt, datetime.datetime)
+            assert Interval(dt, Lifetime.MAX_MILLIS).start_millis == ms
+            reencoded = gb_writer.write_object(dt)
+            assert reencoded == wire
+
+            for WriterCls, ReaderCls in [(GraphSONV3Writer, GraphSONV3Reader), (GraphSONV2Writer, GraphSONV2Reader)]:
+                gs_payload = '{"@type":"g:Date","@value":%d}' % ms
+                gs_dt = ReaderCls().read_object(gs_payload)
+                assert isinstance(gs_dt, datetime.datetime)
+                assert Interval(gs_dt, Lifetime.MAX_MILLIS).start_millis == ms
+                assert ReaderCls().read_object(WriterCls().write_object(gs_dt)) == gs_dt
+
+    def test_graphson_temporal_p_all_wire_deserialization(self):
+        # Regression test for G5: Java/wire GraphSON g:TemporalP with predicate="all" and 2-element list
+        lt = Lifetime.from_(100, 200)
+        v2_payload = (
+            '{"@type":"g:TemporalP","@value":{"predicate":"all","value":['
+            '{"@type":"g:Temporal","@value":"overlaps"},'
+            '{"@type":"g:Lifetime","@value":"100:200"}]}}'
+        )
+        v3_payload = (
+            '{"@type":"g:TemporalP","@value":{"predicate":"all","value":{"@type":"g:List","@value":['
+            '{"@type":"g:Temporal","@value":"overlaps"},'
+            '{"@type":"g:Lifetime","@value":"100:200"}]}}}'
+        )
+        assert GraphSONV2Reader().read_object(v2_payload) == TemporalP.overlaps(lt)
+        assert GraphSONV3Reader().read_object(v3_payload) == TemporalP.overlaps(lt)
+
+    def test_connective_p_graphbinary_and_temporal_options_tokens(self):
+        # Regression test for G7.4 & G7.5: DataType.P (0x1E) GraphBinary round-trip and TemporalOptions ANY/ALL + edges
+        from gremlin_python.process.traversal import P, TemporalShortestPath
+
+        lt = Lifetime.from_(100, 200)
+        gb_writer = GraphBinaryWriter()
+        gb_reader = GraphBinaryReader()
+
+        samples = [
+            P.eq("a").and_(TemporalP.overlaps(lt)),
+            TemporalP.precedes(100).or_(TemporalP.succeeds(500)),
+            P.within("x", "y").and_(TemporalP.intersects(150)),
+            P.between(10, 20),
+            P.not_(P.eq("z")),
+        ]
+        for sample in samples:
+            encoded = gb_writer.write_object(sample)
+            decoded = gb_reader.read_object(encoded)
+            assert decoded == sample, "GraphBinary P round-trip failed for %r -> %r" % (sample, decoded)
+
+        assert TemporalOptions.ANY == "ANY"
+        assert TemporalOptions.ALL == "ALL"
+        assert TemporalOptions.any == "ANY"
+        assert TemporalOptions.all == "ALL"
+        assert TemporalShortestPath.edges == "~tinkerpop.shortestPath.edges"
+
+    def test_second_pass_regressions_p_textp_sentinel_and_strict_intervals(self):
+        from gremlin_python.process.traversal import P, TextP, _epoch_millis_to_datetime
+        from gremlin_python.structure.graph import Graph
+        import datetime
+
+        g = traversal().withGraph(Graph())
+        tr = Translator().of('g')
+        gb_writer = GraphBinaryWriter()
+        gb_reader = GraphBinaryReader()
+
+        # 1. P.between / P.inside / P.outside preserve (value, other) across GraphBinary AND Translator
+        for factory, name in [(P.between, "between"), (P.inside, "inside"), (P.outside, "outside")]:
+            pred = factory(10, 20)
+            dec = gb_reader.read_object(gb_writer.write_object(pred))
+            assert dec.value == 10 and dec.other == 20
+            assert tr.translate(g.V().has("age", dec).bytecode) == f"g.V().has('age',{name}(10,20))"
+
+        # 2. TextP leaf and connective GraphBinary round-trip preserves TextP type
+        tp_leaf = TextP.starting_with("abc")
+        dec_leaf = gb_reader.read_object(gb_writer.write_object(tp_leaf))
+        assert isinstance(dec_leaf, TextP)
+        assert dec_leaf == tp_leaf
+
+        tp_conn = TextP.starting_with("a").and_(TextP.ending_with("z"))
+        dec_conn = gb_reader.read_object(gb_writer.write_object(tp_conn))
+        assert dec_conn == tp_conn
+
+        # 3. _SentinelDateTime ordering and Groovy Translator serialization
+        min_dt = _epoch_millis_to_datetime(Lifetime.MIN_MILLIS)
+        max_dt = _epoch_millis_to_datetime(Lifetime.MAX_MILLIS)
+        mid_dt = datetime.datetime(2024, 1, 1, tzinfo=datetime.timezone.utc)
+        assert min_dt < mid_dt < max_dt
+        assert max_dt > mid_dt > min_dt
+        assert min_dt <= min_dt and max_dt >= max_dt
+        assert tr.translate(g.V().at_time(max_dt).bytecode) == "g.V().atTime(new Date(9223372036854775807L))"
+        assert tr.translate(g.V().has("ts", TemporalP.intersects(min_dt)).bytecode) == (
+            "g.V().has('ts',TemporalP.intersects(new Date(-9223372036854775808L)))"
+        )
+
+        # 4. Strict Lifetime.from_temporal_intervals rejects empty comma-separated components
+        for bad in ("100:200,", ",100:200", "100:200,,300:400", ",,", "   "):
+            with pytest.raises(ValueError):
+                Lifetime.from_temporal_intervals(bad)
+
+
+
+
+

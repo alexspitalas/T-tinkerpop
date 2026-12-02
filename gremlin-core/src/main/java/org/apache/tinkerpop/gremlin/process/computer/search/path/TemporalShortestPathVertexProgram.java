@@ -87,7 +87,7 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
     public static final String INITIAL_TIME = "gremlin.temporalShortestPathVertexProgram.initialTime";
 
     private TemporalPathTarget target = TemporalPathTarget.EARLIEST_ARRIVAL;
-    private long initialTime = 0L;
+    private long initialTime = Lifetime.MIN_MILLIS;
 
 
     private static final String STATE = "gremlin.temporalShortestPathVertexProgram.state";
@@ -101,9 +101,22 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
 
     public static final PureTraversal<Vertex, ?> DEFAULT_VERTEX_FILTER_TRAVERSAL = new PureTraversal<>(
             __.<Vertex> identity().asAdmin()); // todo: new IdentityTraversal<>()
-    public static final PureTraversal<Vertex, Edge> DEFAULT_EDGE_TRAVERSAL = new PureTraversal<>(__.bothE().asAdmin());
+    public static final PureTraversal<Vertex, Edge> DEFAULT_EDGE_TRAVERSAL = new PureTraversal<>(__.outE().asAdmin());
     public static final PureTraversal<Edge, Number> DEFAULT_DISTANCE_TRAVERSAL = new PureTraversal<>(
             __.<Edge> start().<Number> constant(1).asAdmin()); // todo: new ConstantTraversal<>(1)
+
+    public static Traversal.Admin<Vertex, Edge> defaultEdgeTraversalFor(final TemporalPathTarget target) {
+        final Direction dir = (target == TemporalPathTarget.LATEST_DEPARTURE || target == TemporalPathTarget.LATEST_ARRIVAL)
+                ? Direction.IN
+                : Direction.OUT;
+        return __.<Vertex>toE(dir).asAdmin();
+    }
+
+    public static long defaultInitialTimeFor(final TemporalPathTarget target) {
+        return (target == TemporalPathTarget.LATEST_DEPARTURE || target == TemporalPathTarget.LATEST_ARRIVAL)
+                ? Lifetime.MAX_MILLIS
+                : Lifetime.MIN_MILLIS;
+    }
 
     private TraverserSet<Vertex> haltedTraversers;
     private IndexedTraverserSet<Vertex, Vertex> haltedTraversersIndex;
@@ -158,9 +171,11 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
 
         if (configuration.containsKey(TARGET))
             this.target = TemporalPathTarget.valueOf(configuration.getString(TARGET));
+        if (!configuration.containsKey(EDGE_TRAVERSAL))
+            this.edgeTraversal = new PureTraversal<>(defaultEdgeTraversalFor(this.target));
         this.initialTime = configuration.containsKey(INITIAL_TIME)
                 ? Lifetime.toTemporalMillis(configuration.getProperty(INITIAL_TIME))
-                : 0L;
+                : defaultInitialTimeFor(this.target);
 
         this.standalone = !configuration.containsKey(VertexProgramStep.ROOT_TRAVERSAL);
 
@@ -556,13 +571,37 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
             if (lifetime.isEmpty()) continue;
 
             long cTime = currentDistance.longValue();
-            final int optimalIdx = (this.target == TemporalPathTarget.EARLIEST_ARRIVAL || this.target == TemporalPathTarget.EARLIEST_DEPARTURE)
-                    ? lifetime.getFirstIntervalIndexStartingAfter(cTime)
-                    : lifetime.getLastIntervalIndexEndingBefore(cTime);
+            final boolean isForward = (this.target == TemporalPathTarget.EARLIEST_ARRIVAL || this.target == TemporalPathTarget.EARLIEST_DEPARTURE);
+            final boolean isStatic = org.apache.tinkerpop.gremlin.util.LifetimeHelper.isStaticEdge(edge);
+            final int optimalIdx;
+            if (isStatic) {
+                optimalIdx = isForward
+                        ? org.apache.tinkerpop.gremlin.util.LifetimeHelper.findFirstInstantIntervalAtOrAfter(lifetime, cTime)
+                        : org.apache.tinkerpop.gremlin.util.LifetimeHelper.findLastInstantIntervalAtOrBefore(lifetime, cTime);
+            } else {
+                optimalIdx = isForward
+                        ? lifetime.getFirstIntervalIndexStartingAfter(cTime)
+                        : lifetime.getLastIntervalIndexEndingBefore(cTime);
+            }
 
             if (optimalIdx >= 0) {
-                final long bestStart = lifetime.getStartMillis(optimalIdx);
-                final long bestEnd = lifetime.getEndMillis(optimalIdx);
+                final long bestStart;
+                final long bestEnd;
+                if (isStatic) {
+                    final long instant;
+                    if (isForward) {
+                        instant = Math.max(cTime, lifetime.getStartMillis(optimalIdx));
+                    } else {
+                        final long maxInst = org.apache.tinkerpop.gremlin.util.LifetimeHelper.intervalMaxInstant(
+                                lifetime.getStartMillis(optimalIdx), lifetime.getEndMillis(optimalIdx));
+                        instant = Math.min(cTime, maxInst);
+                    }
+                    bestStart = instant;
+                    bestEnd = instant;
+                } else {
+                    bestStart = lifetime.getStartMillis(optimalIdx);
+                    bestEnd = lifetime.getEndMillis(optimalIdx);
+                }
                 final long passTime;
                 final long nextCausalTime;
                 if (this.target == TemporalPathTarget.EARLIEST_ARRIVAL) {

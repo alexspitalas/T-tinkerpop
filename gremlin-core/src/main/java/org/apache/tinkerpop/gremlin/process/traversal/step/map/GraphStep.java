@@ -203,7 +203,10 @@ public class GraphStep<S, E extends Element> extends AbstractStep<S, E> implemen
     public GraphStep<S, E> clone() {
         final GraphStep<S, E> clone = (GraphStep<S, E>) super.clone();
         clone.parameters = this.parameters.clone();
-        clone.allenFilterSteps = new ArrayList<>(this.allenFilterSteps);
+        clone.allenFilterSteps = new ArrayList<>(this.allenFilterSteps.size());
+        for (final AllenFilterStep step : this.allenFilterSteps) {
+            clone.allenFilterSteps.add(step.clone());
+        }
         return clone;
     }
 

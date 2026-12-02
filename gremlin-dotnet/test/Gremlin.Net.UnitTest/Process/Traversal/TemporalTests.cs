@@ -28,6 +28,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Gremlin.Net.Process.Traversal;
+using Gremlin.Net.Process.Traversal.Strategy.Optimization;
 using Gremlin.Net.Process.Traversal.Translator;
 using Gremlin.Net.Structure.IO.GraphBinary;
 using Gremlin.Net.Structure.IO.GraphSON;
@@ -425,6 +426,95 @@ namespace Gremlin.Net.UnitTest.Process.Traversal
             var anon = __.GetStartTime().GetEndTime().GetLifetime().Window(lt);
             Assert.Equal(new[] { "getStartTime", "getEndTime", "getLifetime", "window" },
                 anon.Bytecode.StepInstructions.Select(i => i.OperatorName).ToArray());
+        }
+
+        [Fact]
+        public async Task ShouldClampSentinelDatesInGraphBinaryAndGraphSON()
+        {
+            var gbReader = new GraphBinaryReader();
+
+            // Date (0x04) with Long.MIN_VALUE and Long.MAX_VALUE
+            var minDateBytes = new byte[] { 0x04, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+            var maxDateBytes = new byte[] { 0x04, 0x00, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+
+            using (var minStream = new MemoryStream(minDateBytes))
+            {
+                Assert.Equal(DateTimeOffset.MinValue, await gbReader.ReadAsync(minStream));
+            }
+            using (var maxStream = new MemoryStream(maxDateBytes))
+            {
+                Assert.Equal(DateTimeOffset.MaxValue, await gbReader.ReadAsync(maxStream));
+            }
+
+            foreach (var reader in new GraphSONReader[] { new GraphSON2Reader(), new GraphSON3Reader() })
+            {
+                var minJson = JsonSerializer.Deserialize<JsonElement>(
+                    "{\"@type\":\"g:Date\",\"@value\":-9223372036854775808}");
+                var maxJson = JsonSerializer.Deserialize<JsonElement>(
+                    "{\"@type\":\"g:Date\",\"@value\":9223372036854775807}");
+                Assert.Equal(DateTimeOffset.MinValue, reader.ToObject(minJson));
+                Assert.Equal(DateTimeOffset.MaxValue, reader.ToObject(maxJson));
+            }
+        }
+
+        [Fact]
+        public void ShouldSupportTemporalPAllInGraphSONAndTemporalStrategiesInGroovyTranslator()
+        {
+            var lt = Lifetime.From(100, 200);
+            var v2Json = JsonSerializer.Deserialize<JsonElement>(
+                "{\"@type\":\"g:TemporalP\",\"@value\":{\"predicate\":\"all\",\"value\":[" +
+                "{\"@type\":\"g:Temporal\",\"@value\":\"overlaps\"}," +
+                "{\"@type\":\"g:Lifetime\",\"@value\":\"100:200\"}]}}");
+            var v3Json = JsonSerializer.Deserialize<JsonElement>(
+                "{\"@type\":\"g:TemporalP\",\"@value\":{\"predicate\":\"all\",\"value\":{\"@type\":\"g:List\",\"@value\":[" +
+                "{\"@type\":\"g:Temporal\",\"@value\":\"overlaps\"}," +
+                "{\"@type\":\"g:Lifetime\",\"@value\":\"100:200\"}]}}}");
+
+            Assert.Equal(TemporalP.Overlaps(lt), new GraphSON2Reader().ToObject(v2Json));
+            Assert.Equal(TemporalP.Overlaps(lt), new GraphSON3Reader().ToObject(v3Json));
+
+            var translator = GroovyTranslator.Of("g");
+            var withStrats = _g.WithStrategies(
+                    new TemporalGraphViewStrategy(),
+                    new TemporalGraphStepStrategy())
+                .V();
+            Assert.Equal(
+                "g.withStrategies(TemporalGraphViewStrategy.instance(), TemporalGraphStepStrategy.instance()).V()",
+                translator.Translate(withStrats));
+        }
+
+        [Fact]
+        public void ShouldPreserveDateTimeOffsetPrecisionAndSupportStringInt64AndEdgesOption()
+        {
+            var translator = GroovyTranslator.Of("g");
+            var msInstant = DateTimeOffset.FromUnixTimeMilliseconds(1500);
+            var offsetInstant = DateTimeOffset.Parse("2022-12-30T14:00:01+02:00");
+            var utcWholeSec = DateTimeOffset.Parse("2022-12-30T12:00:01Z");
+
+            Assert.Equal("g.inject(new Date(1500L))", translator.Translate(_g.Inject(msInstant)));
+            Assert.Equal("g.inject(new Date(1672401601000L))", translator.Translate(_g.Inject(offsetInstant)));
+            Assert.Equal("g.V().atTime(new Date(1672401601000L))", translator.Translate(_g.V().AtTime(utcWholeSec)));
+            Assert.Equal(
+                "g.V().temporalShortestPath().with('gremlin.temporalShortestPathVertexProgram.initialTime', new Date(1672401601000L))",
+                translator.Translate(_g.V().TemporalShortestPath().With(TemporalShortestPath.InitialTime, utcWholeSec)));
+
+            var strInt64 = JsonSerializer.Deserialize<JsonElement>("{\"@type\":\"g:Int64\",\"@value\":\"9223372036854775807\"}");
+            Assert.Equal(long.MaxValue, new GraphSON3Reader().ToObject(strInt64));
+            Assert.Equal(long.MaxValue, new GraphSON2Reader().ToObject(strInt64));
+            Assert.Equal("~tinkerpop.shortestPath.edges", TemporalShortestPath.Edges);
+
+            var lt = Lifetime.From(100, 200);
+            Assert.Equal(
+                "g.V().has('span', P.eq('a').and(TemporalP.overlaps(Lifetime.fromTemporalIntervals(\"100:200\"))))",
+                translator.Translate(_g.V().Has("span", P.Eq("a").And(TemporalP.Overlaps(lt)))));
+            Assert.Equal(
+                "g.V().has('k', P.and(P.eq('a'), P.neq('b')))",
+                translator.Translate(_g.V().Has("k", P.Eq("a").And(P.Neq("b")))));
+
+            foreach (var bad in new[] { "100:200,", ",100:200", "100:200,,300:400", ",,", "   " })
+            {
+                Assert.Throws<ArgumentException>(() => Lifetime.FromTemporalIntervals(bad));
+            }
         }
     }
 }

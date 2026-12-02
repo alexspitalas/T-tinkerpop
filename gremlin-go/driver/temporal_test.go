@@ -21,8 +21,11 @@ package gremlingo
 
 import (
 	"bytes"
+	"encoding/binary"
+	"math"
 	"reflect"
 	"testing"
+	"time"
 
 	"golang.org/x/text/language"
 )
@@ -305,6 +308,193 @@ func TestTemporalGroovyTranslator(t *testing.T) {
 	for _, sub := range expectedSubstrings {
 		if !bytes.Contains([]byte(script), []byte(sub)) {
 			t.Fatalf("expected translated script %q to contain %q", script, sub)
+		}
+	}
+}
+
+func TestSentinelDateGraphBinaryRoundTrip(t *testing.T) {
+	ser := graphBinaryTypeSerializer{logHandler: newLogHandler(&defaultLogger{}, Info, language.English)}
+	for _, ms := range []int64{math.MinInt64, math.MaxInt64} {
+		var raw bytes.Buffer
+		raw.WriteByte(byte(dateType))
+		raw.WriteByte(0x00)
+		if err := binary.Write(&raw, binary.BigEndian, ms); err != nil {
+			t.Fatalf("write raw sentinel date failed: %v", err)
+		}
+		data := raw.Bytes()
+		pos := 0
+		decoded, err := readFullyQualifiedNullable(&data, &pos, true)
+		if err != nil {
+			t.Fatalf("read sentinel date %d failed: %v", ms, err)
+		}
+		dt := decoded.(time.Time)
+		if dt.UnixMilli() != ms {
+			t.Fatalf("expected UnixMilli %d, got %d", ms, dt.UnixMilli())
+		}
+		var out bytes.Buffer
+		if _, err := ser.write(dt, &out); err != nil {
+			t.Fatalf("re-serialize sentinel date %d failed: %v", ms, err)
+		}
+		if !bytes.Equal(data, out.Bytes()) {
+			t.Fatalf("round-trip mismatch for %d", ms)
+		}
+	}
+}
+
+func TestTemporalStrategiesAndCompositePredicateTranslation(t *testing.T) {
+	g := NewDefaultGraphTraversalSource()
+	lt, _ := LifetimeFrom(100, 200)
+	tr := g.WithStrategies(TemporalGraphViewStrategy(), TemporalGraphStepStrategy()).
+		V().
+		Has("life", P.Eq("a").And(TemporalP.Overlaps(lt)))
+
+	script, err := NewTranslator("g").Translate(tr.Bytecode)
+	if err != nil {
+		t.Fatalf("Translate failed: %v", err)
+	}
+	expected := "g.withStrategies(TemporalGraphViewStrategy.instance(),TemporalGraphStepStrategy.instance()).V().has('life',eq('a').and(TemporalP.overlaps(Lifetime.fromTemporalIntervals('100:200'))))"
+	if script != expected {
+		t.Fatalf("expected %q, got %q", expected, script)
+	}
+
+	tpAll, err := temporalPFromWireParts("all", []interface{}{Temporal.Overlaps, lt})
+	if err != nil {
+		t.Fatalf("temporalPFromWireParts(all) failed: %v", err)
+	}
+	if tpAll.BiPredicate != Temporal.Overlaps || tpAll.Quantifier != TemporalQuantifier.All || tpAll.Negated {
+		t.Fatalf("unexpected TemporalP from all wire parts: %+v", tpAll)
+	}
+}
+
+func TestTemporalWithInt64OptionsAndGraphBinaryConnectiveP(t *testing.T) {
+	g := NewGraphTraversalSource(&Graph{}, nil)
+
+	tr := g.V().
+		TemporalOverlaps(int64(100)).With(TemporalOptions.Any).With(TemporalOptions.All).
+		TemporalPageRank().With(TemporalPageRank.BucketMillis, 3600000).
+		TemporalShortestPath().
+		With(TemporalShortestPath.InitialTime, int64(500)).
+		With(TemporalShortestPath.Edges, Direction.Out).
+		ValueMap().With(WithOptions.Tokens, 2).
+		With("customLong", int64(42))
+
+	steps := tr.Bytecode.stepInstructions
+	if v, ok := steps[5].arguments[1].(int64); !ok || v != 3600000 {
+		t.Fatalf("expected BucketMillis int64(3600000), got %T(%v)", steps[5].arguments[1], steps[5].arguments[1])
+	}
+	if v, ok := steps[7].arguments[1].(int64); !ok || v != 500 {
+		t.Fatalf("expected InitialTime int64(500), got %T(%v)", steps[7].arguments[1], steps[7].arguments[1])
+	}
+	if steps[8].arguments[0] != "~tinkerpop.shortestPath.edges" {
+		t.Fatalf("unexpected TemporalShortestPath.Edges: %v", steps[8].arguments[0])
+	}
+	if v, ok := steps[10].arguments[1].(int32); !ok || v != 2 {
+		t.Fatalf("expected WithOptions.Tokens int32(2), got %T(%v)", steps[10].arguments[1], steps[10].arguments[1])
+	}
+	if v, ok := steps[11].arguments[1].(int64); !ok || v != 42 {
+		t.Fatalf("expected explicit int64(42) preserved, got %T(%v)", steps[11].arguments[1], steps[11].arguments[1])
+	}
+
+	lt, err := LifetimeFrom(100, 200)
+	if err != nil {
+		t.Fatalf("LifetimeFrom failed: %v", err)
+	}
+	connective := P.Eq("a").And(TemporalP.Overlaps(lt)).Or(TemporalP.Succeeds(int64(500)))
+	ser := graphBinaryTypeSerializer{logHandler: newLogHandler(&defaultLogger{}, Info, language.English)}
+	var buf bytes.Buffer
+	rawBytes, err := ser.write(connective, &buf)
+	if err != nil {
+		t.Fatalf("GraphBinary write connective P failed: %v", err)
+	}
+	data := rawBytes.([]byte)
+	idx := 0
+	decoded, err := readFullyQualifiedNullable(&data, &idx, true)
+	if err != nil {
+		t.Fatalf("GraphBinary read connective P failed: %v", err)
+	}
+	scriptOrig, err := NewTranslator("g").Translate(g.V().Has("k", connective).Bytecode)
+	if err != nil {
+		t.Fatalf("Translate original failed: %v", err)
+	}
+	scriptDec, err := NewTranslator("g").Translate(g.V().Has("k", decoded).Bytecode)
+	if err != nil {
+		t.Fatalf("Translate decoded failed: %v", err)
+	}
+	if scriptOrig != scriptDec {
+		t.Fatalf("round-trip mismatch: orig=%q decoded=%q", scriptOrig, scriptDec)
+	}
+}
+
+func TestTemporalSecondPassRegressions(t *testing.T) {
+	g := NewGraphTraversalSource(nil, nil)
+	tr := NewTranslator("g")
+	lt, err := LifetimeFrom(100, 200)
+	if err != nil {
+		t.Fatalf("LifetimeFrom failed: %v", err)
+	}
+
+	// 1. 3-ary GraphBinary AndP starting with TemporalP (which does not implement Go's Predicate interface)
+	serializer := graphBinaryTypeSerializer{logHandler: newLogHandler(&defaultLogger{}, Info, language.English)}
+	var buf bytes.Buffer
+	buf.WriteByte(uint8(pType))
+	buf.WriteByte(valueFlagNone)
+	if _, err := serializer.writeValue("and", &buf, false); err != nil {
+		t.Fatalf("write predName: %v", err)
+	}
+	if _, err := serializer.writeValue(int32(3), &buf, false); err != nil {
+		t.Fatalf("write length: %v", err)
+	}
+	for _, item := range []interface{}{TemporalP.Overlaps(lt), P.Eq("a"), P.Neq("b")} {
+		if _, err := serializer.write(item, &buf); err != nil {
+			t.Fatalf("write item: %v", err)
+		}
+	}
+	data := buf.Bytes()
+	idx := 0
+	dec3, err := readFullyQualifiedNullable(&data, &idx, true)
+	if err != nil {
+		t.Fatalf("read 3-ary TemporalP AndP: %v", err)
+	}
+	got3, err := tr.Translate(g.V().Has("span", dec3).Bytecode)
+	if err != nil {
+		t.Fatalf("translate 3-ary TemporalP AndP: %v", err)
+	}
+	want3 := "g.V().has('span',TemporalP.overlaps(Lifetime.fromTemporalIntervals('100:200')).and(eq('a')).and(neq('b')))"
+	if got3 != want3 {
+		t.Fatalf("got %q, want %q", got3, want3)
+	}
+
+	// 2. TextP connective and P.Outside translation
+	gotTextAnd, err := tr.Translate(g.V().Has("name", TextP.StartingWith("a").And(TextP.EndingWith("z"))).Bytecode)
+	if err != nil || gotTextAnd != "g.V().has('name',startingWith('a').and(endingWith('z')))" {
+		t.Fatalf("unexpected TextP.And translation: %q, err=%v", gotTextAnd, err)
+	}
+	gotOutside, err := tr.Translate(g.V().Has("age", P.Outside(10, 20)).Bytecode)
+	if err != nil || gotOutside != "g.V().has('age',outside(10,20))" {
+		t.Fatalf("unexpected P.Outside translation: %q, err=%v", gotOutside, err)
+	}
+
+	// 3. Millisecond-accurate time.Time in temporal steps, TemporalP, initialTime, and sub-second inject
+	tsMs := time.UnixMilli(1500).UTC()
+	for _, tc := range []struct {
+		trav *GraphTraversal
+		want string
+	}{
+		{g.V().AtTime(tsMs), "g.V().atTime(new Date(1500L))"},
+		{g.V().Has("span", TemporalP.Intersects(tsMs)), "g.V().has('span',TemporalP.intersects(new Date(1500L)))"},
+		{g.V().TemporalShortestPath().With(TemporalShortestPath.InitialTime, tsMs), "g.V().temporalShortestPath().with('gremlin.temporalShortestPathVertexProgram.initialTime',new Date(1500L))"},
+		{g.Inject(tsMs), "g.inject(new Date(1500L))"},
+	} {
+		got, err := tr.Translate(tc.trav.Bytecode)
+		if err != nil || got != tc.want {
+			t.Fatalf("got %q (err=%v), want %q", got, err, tc.want)
+		}
+	}
+
+	// 4. Strict LifetimeFromTemporalIntervals rejects empty comma-separated components
+	for _, bad := range []string{"100:200,", ",100:200", "100:200,,300:400", ",,", "   "} {
+		if _, err := LifetimeFromTemporalIntervals(bad); err == nil {
+			t.Fatalf("expected error for invalid temporalIntervals %q", bad)
 		}
 	}
 }

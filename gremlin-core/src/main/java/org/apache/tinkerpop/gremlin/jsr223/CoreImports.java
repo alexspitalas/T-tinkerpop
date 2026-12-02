@@ -52,6 +52,8 @@ import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.Connecte
 import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.PageRank;
 import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.PeerPressure;
 import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.ShortestPath;
+import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.TemporalShortestPath;
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep;
 import org.apache.tinkerpop.gremlin.process.traversal.step.map.TemporalPageRank;
 import org.apache.tinkerpop.gremlin.process.computer.traversal.strategy.decoration.VertexProgramStrategy;
 import org.apache.tinkerpop.gremlin.process.computer.traversal.strategy.optimization.GraphFilterStrategy;
@@ -78,6 +80,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversal;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__;
 import org.apache.tinkerpop.gremlin.process.traversal.step.TraversalOptionParent;
+import org.apache.tinkerpop.gremlin.process.traversal.step.util.TemporalOptions;
 import org.apache.tinkerpop.gremlin.process.traversal.step.util.WithOptions;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.decoration.ConnectiveStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.decoration.ElementIdStrategy;
@@ -223,10 +226,14 @@ public final class CoreImports {
         CLASS_IMPORTS.add(Temporal.Quantifier.class);
         CLASS_IMPORTS.add(TemporalP.class);
         CLASS_IMPORTS.add(Lifetime.class);
+        CLASS_IMPORTS.add(Lifetime.Interval.class);
         CLASS_IMPORTS.add(Lifetime.DropMode.class);
+        CLASS_IMPORTS.add(LifetimeStep.class);
+        CLASS_IMPORTS.add(LifetimeStep.LifetimeMode.class);
         CLASS_IMPORTS.add(GeneralizedRelation.class);
         CLASS_IMPORTS.add(GeneralizedIntervalRelation.class);
         CLASS_IMPORTS.add(TemporalPathTarget.class);
+        CLASS_IMPORTS.add(TemporalOptions.class);
         CLASS_IMPORTS.add(WithOptions.class);
         // remote
         CLASS_IMPORTS.add(RemoteConnection.class);
@@ -334,6 +341,7 @@ public final class CoreImports {
         CLASS_IMPORTS.add(TemporalPageRankVertexProgram.class);
         CLASS_IMPORTS.add(ShortestPath.class);
         CLASS_IMPORTS.add(ShortestPathVertexProgram.class);
+        CLASS_IMPORTS.add(TemporalShortestPath.class);
         CLASS_IMPORTS.add(TemporalShortestPathVertexProgram.class);
         CLASS_IMPORTS.add(GraphFilterStrategy.class);
         CLASS_IMPORTS.add(TraversalVertexProgram.class);
@@ -384,6 +392,7 @@ public final class CoreImports {
         Collections.addAll(ENUM_IMPORTS, Pick.values());
         Collections.addAll(ENUM_IMPORTS, TemporalPathTarget.values());
         Collections.addAll(ENUM_IMPORTS, Lifetime.DropMode.values());
+        Collections.addAll(ENUM_IMPORTS, LifetimeStep.LifetimeMode.values());
 
         ////////////
         // FIELDS //

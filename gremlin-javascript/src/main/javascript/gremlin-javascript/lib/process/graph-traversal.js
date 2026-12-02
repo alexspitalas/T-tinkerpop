@@ -27,6 +27,7 @@ const { Transaction } = require('./transaction');
 const remote = require('../driver/remote-connection');
 const Bytecode = require('./bytecode');
 const { TraversalStrategies, VertexProgramStrategy, OptionsStrategy } = require('./traversal-strategy');
+const utils = require('../utils');
 
 /**
  * Represents the primary DSL of the Gremlin traversal machine.
@@ -1706,7 +1707,19 @@ class GraphTraversal extends Traversal {
   _normalizeTemporalArgs(args) {
     const minSafe = BigInt(Number.MIN_SAFE_INTEGER);
     const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
-    return args.map((arg) => (typeof arg === 'bigint' && arg >= minSafe && arg <= maxSafe ? Number(arg) : arg));
+    const minLong = -9223372036854775808n;
+    const maxLong = 9223372036854775807n;
+    return args.map((arg) => {
+      if (typeof arg === 'bigint') {
+        if (arg >= minSafe && arg <= maxSafe) {
+          return Number(arg);
+        }
+        if (arg >= minLong && arg <= maxLong) {
+          return new utils.Long(arg);
+        }
+      }
+      return arg;
+    });
   }
 
   lifetime(...args) {

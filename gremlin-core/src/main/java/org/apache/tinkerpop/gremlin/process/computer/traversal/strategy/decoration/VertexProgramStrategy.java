@@ -115,12 +115,18 @@ public final class VertexProgramStrategy extends AbstractTraversalStrategy<Trave
         while (!(currentStep instanceof EmptyStep)) {
             if (currentStep instanceof GraphStep && currentStep.getNextStep() instanceof VertexComputing) {
                 final GraphStep<?, ?> graphStep = (GraphStep<?, ?>) currentStep;
-                if (currentStep.getNextStep() instanceof TemporalPageRankVertexProgramStep
+                final Step<?, ?> nextStep = currentStep.getNextStep();
+                if (nextStep instanceof TemporalPageRankVertexProgramStep
                         && (graphStep.getIds().length > 0 || !graphStep.returnsVertex())) {
-                    currentStep = currentStep.getNextStep();
+                    currentStep = nextStep;
                     continue;
                 }
-                int index = TraversalHelper.stepIndex(currentStep.getNextStep(), traversal);
+                if (!graphStep.isStartStep()
+                        && nextStep instanceof org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.VertexProgramStep) {
+                    ((org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.VertexProgramStep) nextStep)
+                            .setPrecededByMidTraversalGraphStep(true);
+                }
+                int index = TraversalHelper.stepIndex(nextStep, traversal);
                 traversal.removeStep(currentStep);
                 traversal.addStep(index, currentStep);
             } else

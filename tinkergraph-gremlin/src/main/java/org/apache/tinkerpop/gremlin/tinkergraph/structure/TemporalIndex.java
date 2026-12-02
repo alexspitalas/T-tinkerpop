@@ -64,8 +64,23 @@ public interface TemporalIndex<T extends Element> {
     }
 
     static Lifetime toLifetime(final String key, final Object value) {
-        if (value == null) {
+        if (value == null || value instanceof Boolean) {
             return null;
+        }
+        if (value instanceof String) {
+            final String s = (String) value;
+            final int len = s.length();
+            int idx = 0;
+            while (idx < len && Character.isWhitespace(s.charAt(idx))) {
+                idx++;
+            }
+            if (idx >= len) {
+                return null;
+            }
+            final char first = s.charAt(idx);
+            if ((first < '0' || first > '9') && first != '-' && first != '+') {
+                return null;
+            }
         }
         try {
             return Temporal.extractLifetime(value);
@@ -102,18 +117,24 @@ public interface TemporalIndex<T extends Element> {
 
     /**
      * Resolves an element's effective {@link Lifetime} for the {@link Lifetime#TEMPORAL_INTERVALS} index.
-     * When {@link Lifetime#TEMPORAL_INTERVALS} is absent and sequential {@link Lifetime#START_TIME}/{@link Lifetime#END_TIME}
-     * updates transiently produce {@code startTime > endTime}, returns {@code null} instead of throwing so indexed
-     * graphs behave identically to unindexed graphs.
+     * Returns {@code null} instead of throwing during property updates when {@code startTime > endTime}, when
+     * {@code startTime}/{@code endTime} transiently have multiple list values, or when {@code temporalIntervals}
+     * holds a malformed string, so stale intervals are evicted and indexed graphs match unindexed write/read semantics.
      */
     static Lifetime resolveElementLifetimeForIndex(final Element element) {
-        if (element.properties(Lifetime.TEMPORAL_INTERVALS).hasNext()) {
-            return Lifetime.getLifetimeFromProperties(element);
-        }
         try {
             return Lifetime.getLifetimeFromProperties(element);
-        } catch (final IllegalArgumentException ignored) {
+        } catch (final IllegalArgumentException | IllegalStateException ignored) {
             return null;
+        }
+    }
+
+    static boolean hasInvalidElementLifetime(final Element element) {
+        try {
+            Lifetime.getLifetimeFromProperties(element);
+            return false;
+        } catch (final IllegalArgumentException | IllegalStateException ignored) {
+            return true;
         }
     }
 

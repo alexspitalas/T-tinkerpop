@@ -84,6 +84,9 @@ public class LifetimeStep<S> extends AbstractStep<S, S> implements  TraversalPar
 
         this.propertyKey = propertyKey;
         this.propertyValue = propertyValue;
+        if (this.mode == LifetimeMode.DROP && this.propertyValue != null) {
+            throw new IllegalArgumentException("Cannot specify a property value when dropping a lifetime interval");
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -114,6 +117,9 @@ public class LifetimeStep<S> extends AbstractStep<S, S> implements  TraversalPar
 
         this.propertyKey = propertyKey;
         this.propertyValue = propertyValue;
+        if (this.mode == LifetimeMode.DROP && this.propertyValue != null) {
+            throw new IllegalArgumentException("Cannot specify a property value when dropping a lifetime interval");
+        }
     }
 
     public LifetimeStep(final Traversal.Admin traversal, final Object startTime, final Object endTime,
@@ -188,7 +194,7 @@ public class LifetimeStep<S> extends AbstractStep<S, S> implements  TraversalPar
 
     private void applyLifetimeMutation(final Element element, final Lifetime actualLifetime) {
         Lifetime finalLifetime = actualLifetime;
-        if (mode == LifetimeMode.DROP || (mode == LifetimeMode.ADD && Lifetime.hasLifetimeProperties(element))) {
+        if (this.propertyKey == null && (mode == LifetimeMode.DROP || (mode == LifetimeMode.ADD && Lifetime.hasLifetimeProperties(element)))) {
             final int count = actualLifetime.getIntervalCount();
             if (mode == LifetimeMode.ADD) {
                 Lifetime currentLifetime = Lifetime.fromProperties(element);
@@ -209,7 +215,7 @@ public class LifetimeStep<S> extends AbstractStep<S, S> implements  TraversalPar
             }
         }
 
-        if (mode == LifetimeMode.DROP && finalLifetime.isEmpty()) {
+        if (this.propertyKey == null && mode == LifetimeMode.DROP && finalLifetime.isEmpty()) {
             if (dropMode == DropMode.HARD)
                 element.remove();
             else if (dropMode == DropMode.SOFT)
@@ -221,6 +227,43 @@ public class LifetimeStep<S> extends AbstractStep<S, S> implements  TraversalPar
             final Vertex vertex = (Vertex) element;
 
             if (this.propertyKey != null && this.propertyValue != null) {
+                if (mode == LifetimeMode.DROP) {
+                    throw new IllegalArgumentException("Cannot specify a property value when dropping a lifetime interval");
+                }
+                if (mode == LifetimeMode.ADD) {
+                    final List<VertexProperty<Object>> matchingProps = new ArrayList<>();
+                    final Iterator<VertexProperty<Object>> propIter = vertex.properties(this.propertyKey);
+                    try {
+                        while (propIter.hasNext()) {
+                            final VertexProperty<Object> vp = propIter.next();
+                            if (Objects.equals(vp.value(), this.propertyValue)) {
+                                matchingProps.add(vp);
+                            }
+                        }
+                    } finally {
+                        CloseableIterator.closeIterator(propIter);
+                    }
+                    if (!matchingProps.isEmpty()) {
+                        final Map<VertexProperty<Object>, Lifetime> updates = new LinkedHashMap<>();
+                        for (final VertexProperty<Object> vp : matchingProps) {
+                            Lifetime updated = Lifetime.hasLifetimeProperties(vp)
+                                    ? Lifetime.fromProperties(vp)
+                                    : actualLifetime;
+                            if (Lifetime.hasLifetimeProperties(vp)) {
+                                final int count = actualLifetime.getIntervalCount();
+                                for (int i = 0; i < count; i++) {
+                                    updated = updated.addInterval(actualLifetime.getStartMillis(i), actualLifetime.getEndMillis(i));
+                                }
+                            }
+                            validateVertexPropertyLifetime(vertex, updated);
+                            updates.put(vp, updated);
+                        }
+                        for (final Map.Entry<VertexProperty<Object>, Lifetime> entry : updates.entrySet()) {
+                            entry.getValue().attachTo(entry.getKey());
+                        }
+                        return;
+                    }
+                }
                 validateVertexPropertyLifetime(vertex, finalLifetime);
                 final List<VertexProperty<Object>> untimedProps = new ArrayList<>();
                 final Iterator<VertexProperty<Object>> propIter = vertex.properties(this.propertyKey);
@@ -238,37 +281,62 @@ public class LifetimeStep<S> extends AbstractStep<S, S> implements  TraversalPar
                 vertex.property(VertexProperty.Cardinality.list, this.propertyKey, this.propertyValue,
                         finalLifetime.toProperties());
             } else if (this.propertyKey != null) {
-                validateVertexPropertyLifetime(vertex, finalLifetime);
-
-                // Step 1: Validate and collect existing property value and meta-properties before mutating
-                final VertexProperty<Object> vp = vertex.property(propertyKey);
-                if (!vp.isPresent()) {
-                    throw new IllegalStateException("The property does not exist as the key has no associated value for the provided element: " + vertex + ":" + this.propertyKey);
-                }
-                final Object existingValue = vp.value();
-                final Map<String, Object> metaProperties = new HashMap<>();
-                final Iterator<Property<Object>> metaIter = vp.properties();
+                final List<VertexProperty<Object>> existingProps = new ArrayList<>();
+                final Iterator<VertexProperty<Object>> propIter = vertex.properties(this.propertyKey);
                 try {
-                    while (metaIter.hasNext()) {
-                        final Property<Object> metaProp = metaIter.next();
-                        if (!isSystemLifetimeProperty(metaProp.key())) {
-                            metaProperties.put(metaProp.key(), metaProp.value());
-                        }
+                    while (propIter.hasNext()) {
+                        existingProps.add(propIter.next());
                     }
                 } finally {
-                    CloseableIterator.closeIterator(metaIter);
+                    CloseableIterator.closeIterator(propIter);
                 }
-
-                // Step 2: Recreate with lifetime meta-properties
-                metaProperties.putAll(finalLifetime.toPropertyMap());
-                final Object[] args = new Object[metaProperties.size() * 2];
-                int idx = 0;
-                for (final Map.Entry<String, Object> entry : metaProperties.entrySet()) {
-                    args[idx++] = entry.getKey();
-                    args[idx++] = entry.getValue();
+                if (existingProps.isEmpty()) {
+                    throw new IllegalStateException("The property does not exist as the key has no associated value for the provided element: " + vertex + ":" + this.propertyKey);
                 }
-                vp.remove();
-                vertex.property(VertexProperty.Cardinality.single, this.propertyKey, existingValue, args);
+                final Map<VertexProperty<Object>, Lifetime> propsToUpdate = new LinkedHashMap<>();
+                final List<VertexProperty<Object>> propsToRemove = new ArrayList<>();
+                final int count = actualLifetime.getIntervalCount();
+                for (final VertexProperty<Object> vp : existingProps) {
+                    if (mode == LifetimeMode.REPLACE) {
+                        validateVertexPropertyLifetime(vertex, actualLifetime);
+                        propsToUpdate.put(vp, actualLifetime);
+                    } else if (mode == LifetimeMode.ADD) {
+                        Lifetime updated;
+                        if (Lifetime.hasLifetimeProperties(vp)) {
+                            updated = Lifetime.fromProperties(vp);
+                            for (int i = 0; i < count; i++) {
+                                updated = updated.addInterval(actualLifetime.getStartMillis(i), actualLifetime.getEndMillis(i));
+                            }
+                        } else {
+                            updated = actualLifetime;
+                        }
+                        validateVertexPropertyLifetime(vertex, updated);
+                        propsToUpdate.put(vp, updated);
+                    } else if (mode == LifetimeMode.DROP) {
+                        final boolean hadExplicit = Lifetime.hasLifetimeProperties(vp);
+                        final Lifetime initialVpLt = hadExplicit ? Lifetime.fromProperties(vp) : resolveCurrentLifetimeForDrop(vp);
+                        Lifetime updated = initialVpLt;
+                        for (int i = 0; i < count; i++) {
+                            updated = updated.dropInterval(actualLifetime.getStartMillis(i), actualLifetime.getEndMillis(i));
+                        }
+                        if (!hadExplicit && updated.equals(initialVpLt)) {
+                            continue;
+                        }
+                        if (updated.isEmpty()) {
+                            if (dropMode == DropMode.SOFT) {
+                                throw new IllegalArgumentException("Cannot soft drop an interval that leaves the lifetime empty");
+                            }
+                            propsToRemove.add(vp);
+                        } else {
+                            validateVertexPropertyLifetime(vertex, updated);
+                            propsToUpdate.put(vp, updated);
+                        }
+                    }
+                }
+                for (final Map.Entry<VertexProperty<Object>, Lifetime> entry : propsToUpdate.entrySet()) {
+                    entry.getValue().attachTo(entry.getKey());
+                }
+                propsToRemove.forEach(VertexProperty::remove);
             } else {
                 applyVertexLifetimeWithCascade(vertex, finalLifetime);
             }

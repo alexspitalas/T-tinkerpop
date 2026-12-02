@@ -103,4 +103,38 @@ public final class TinkerIndexHelper {
         if (graph.edgeIndex != null)
             graph.edgeIndex.remove(key, value, edge);
     }
+
+    public static void recordTemporalAllenRead(final AbstractTinkerGraph graph,
+                                               final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                               final org.apache.tinkerpop.gremlin.process.traversal.Temporal relation,
+                                               final Object referenceTarget) {
+        if (!(graph instanceof TinkerTransactionGraph) || relation == null) {
+            return;
+        }
+        final org.apache.tinkerpop.gremlin.structure.temporal.Lifetime queryLifetime;
+        try {
+            queryLifetime = org.apache.tinkerpop.gremlin.process.traversal.Temporal.extractLifetime(referenceTarget);
+        } catch (final RuntimeException ignored) {
+            return;
+        }
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return;
+        }
+        graph.tx().readWrite();
+        ((TinkerTransaction) graph.tx()).recordTemporalRead(elementClass,
+                org.apache.tinkerpop.gremlin.structure.temporal.Lifetime.TEMPORAL_INTERVALS,
+                lt -> relation.test(lt, queryLifetime, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL)
+                        || relation.test(lt, queryLifetime, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ANY));
+    }
+
+    public static void recordTemporalHasRead(final AbstractTinkerGraph graph,
+                                             final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                             final String key,
+                                             final org.apache.tinkerpop.gremlin.process.traversal.TemporalP predicate) {
+        if (!(graph instanceof TinkerTransactionGraph) || predicate == null || key == null) {
+            return;
+        }
+        graph.tx().readWrite();
+        ((TinkerTransaction) graph.tx()).recordTemporalRead(elementClass, key, predicate::test);
+    }
 }

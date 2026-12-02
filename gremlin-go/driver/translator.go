@@ -80,6 +80,34 @@ func (t *translator) translate(bytecode *Bytecode, initial bool) (string, error)
 	return translated, nil
 }
 
+var temporalStepOperators = map[string]bool{
+	"atTime":               true,
+	"window":               true,
+	"lifetime":             true,
+	"lifetimeProperty":     true,
+	"addInterval":          true,
+	"dropInterval":         true,
+	"tbfs":                 true,
+	"temporalShortestPath": true,
+	"temporalIntersects":   true,
+	"temporalDisjoint":     true,
+	"temporalOverlaps":     true,
+	"temporalBefore":       true,
+	"temporalAfter":        true,
+	"temporalOverlappedBy": true,
+	"temporalMeets":        true,
+	"temporalMetBy":        true,
+	"temporalDuring":       true,
+	"temporalContains":     true,
+	"temporalEquals":       true,
+	"temporalStarts":       true,
+	"temporalStartedBy":    true,
+	"temporalFinishes":     true,
+	"temporalFinishedBy":   true,
+	"temporalGeneralized":  true,
+	"temporalBetween":      true,
+}
+
 func (t *translator) translateInstruction(instruction instruction) (string, error) {
 	instructionString := fmt.Sprintf("%v(", instruction.operator)
 
@@ -96,6 +124,17 @@ func (t *translator) translateInstruction(instruction instruction) (string, erro
 					return "", err
 				}
 				instructionString += translatedArg
+				continue
+			}
+		}
+
+		if tv, ok := arg.(time.Time); ok {
+			isInitialTimeWith := instruction.operator == "with" &&
+				index == 1 &&
+				len(instruction.arguments) >= 2 &&
+				(instruction.arguments[0] == "initialTime" || instruction.arguments[0] == TemporalShortestPath.InitialTime)
+			if temporalStepOperators[instruction.operator] || isInitialTimeWith {
+				instructionString += fmt.Sprintf("new Date(%dL)", tv.UnixMilli())
 				continue
 			}
 		}
@@ -187,6 +226,21 @@ func (t *translator) translateTextPredicate(v *textP) (string, error) {
 		return "", nil
 	}
 
+	if (v.operator == "and" || v.operator == "or") && len(v.values) >= 2 {
+		acc, err := t.toString(v.values[0])
+		if err != nil {
+			return "", err
+		}
+		for _, nxt := range v.values[1:] {
+			right, err := t.toString(nxt)
+			if err != nil {
+				return "", err
+			}
+			acc = fmt.Sprintf("%s.%s(%s)", acc, v.operator, right)
+		}
+		return acc, nil
+	}
+
 	instructionString := ""
 	instructionString += v.operator
 	instructionString += "("
@@ -219,9 +273,15 @@ func (t *translator) translateTemporalPredicate(tp *TemporalPredicate) (string, 
 	if tp == nil {
 		return "null", nil
 	}
-	valStr, err := t.toString(tp.Value)
-	if err != nil {
-		return "", err
+	var valStr string
+	if tv, ok := tp.Value.(time.Time); ok {
+		valStr = fmt.Sprintf("new Date(%dL)", tv.UnixMilli())
+	} else {
+		var err error
+		valStr, err = t.toString(tp.Value)
+		if err != nil {
+			return "", err
+		}
 	}
 	res := fmt.Sprintf("TemporalP.%s(%s", tp.BiPredicate, valStr)
 	if tp.GeneralizedRelation != nil {
@@ -287,16 +347,19 @@ func (t *translator) translatePredicate(v *p) (string, error) {
 		return "", nil
 	}
 
-	if (v.operator == "and" || v.operator == "or") && len(v.values) == 2 {
-		left, err := t.toString(v.values[0])
+	if (v.operator == "and" || v.operator == "or") && len(v.values) >= 2 {
+		acc, err := t.toString(v.values[0])
 		if err != nil {
 			return "", err
 		}
-		right, err := t.toString(v.values[1])
-		if err != nil {
-			return "", err
+		for _, nxt := range v.values[1:] {
+			right, err := t.toString(nxt)
+			if err != nil {
+				return "", err
+			}
+			acc = fmt.Sprintf("%s.%s(%s)", acc, v.operator, right)
 		}
-		return fmt.Sprintf("%s.%s(%s)", left, v.operator, right), nil
+		return acc, nil
 	}
 
 	instructionString := ""
@@ -309,7 +372,7 @@ func (t *translator) translatePredicate(v *p) (string, error) {
 		}
 		instructionString += argString
 	} else if len(v.values) > 1 {
-		if v.operator != "between" && v.operator != "inside" {
+		if v.operator != "between" && v.operator != "inside" && v.operator != "outside" {
 			instructionString += "["
 		}
 		for index, arg := range v.values {
@@ -323,7 +386,7 @@ func (t *translator) translatePredicate(v *p) (string, error) {
 				instructionString += ","
 			}
 		}
-		if v.operator != "between" && v.operator != "inside" {
+		if v.operator != "between" && v.operator != "inside" && v.operator != "outside" {
 			instructionString += "]"
 		}
 	}
@@ -334,9 +397,12 @@ func (t *translator) translatePredicate(v *p) (string, error) {
 }
 
 func (t *translator) translateTraversalStrategy(v *traversalStrategy) (string, error) {
+	className := getGroovyClassName(v.name)
+	if len(v.configuration) == 0 && (className == "TemporalGraphViewStrategy" || className == "TemporalGraphStepStrategy") {
+		return fmt.Sprintf("%s.instance()", className), nil
+	}
 
 	instructionString := ""
-	className := getGroovyClassName(v.name)
 	instructionString += fmt.Sprintf("new %v(", className)
 	instructionConfigurationString, err := t.translateMap(interface{}(v.configuration), true)
 	if err != nil {
@@ -372,17 +438,21 @@ func (t *translator) toString(arg interface{}) (string, error) {
 		case *Binding:
 			return v.String(), nil
 		case GraphTraversal:
+			return t.translate(v.Bytecode, false)
 		case *GraphTraversal:
 			return t.translate(v.Bytecode, false)
 		case traversalStrategy:
+			return t.translateTraversalStrategy(&v)
 		case *traversalStrategy:
 			return t.translateTraversalStrategy(v)
 		case *Bytecode:
 			return t.translate(v, false)
 		case textP:
+			return t.translateTextPredicate(&v)
 		case *textP:
 			return t.translateTextPredicate(v)
 		case p:
+			return t.translatePredicate(&v)
 		case *p:
 			return t.translatePredicate(v)
 		case TemporalPredicate:
@@ -458,8 +528,11 @@ func getGroovyClassName(classPath string) string {
 }
 
 func timeToGroovyTime(t time.Time) string {
+	_, offset := t.Zone()
+	if t.Nanosecond() != 0 || offset != 0 || t.Year() < 1900 || t.Year() > 9999 {
+		return fmt.Sprintf("new Date(%dL)", t.UnixMilli())
+	}
 	return fmt.Sprintf("new Date(%v,%v,%v,%v,%v,%v)", t.Year()-1900, int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second())
-
 }
 
 var groovyWithOptions map[any]string = map[any]string{

@@ -19,19 +19,26 @@
 package org.apache.tinkerpop.gremlin.tinkergraph.structure;
 
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalSource;
+import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.Transaction;
+import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.util.AbstractThreadLocalTransaction;
 import org.apache.tinkerpop.gremlin.structure.util.TransactionException;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Predicate;
 
 /**
  * Implementation of {@link AbstractThreadLocalTransaction} for {@link TinkerTransactionGraph}
@@ -87,6 +94,26 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
      */
     private final ThreadLocal<Set<TinkerElementContainer>> txReadElements = new ThreadLocal<>();
 
+    /**
+     * Temporal predicates evaluated during the current transaction, validated at commit time when this transaction
+     * also performs writes so concurrent phantom insertions/mutations cannot cause temporal write-skew.
+     */
+    private final ThreadLocal<List<TemporalPredicateRead>> txTemporalReads = new ThreadLocal<>();
+
+    static final class TemporalPredicateRead {
+        final Class<? extends Element> elementClass;
+        final String key;
+        final Predicate<Lifetime> matcher;
+
+        TemporalPredicateRead(final Class<? extends Element> elementClass,
+                              final String key,
+                              final Predicate<Lifetime> matcher) {
+            this.elementClass = elementClass;
+            this.key = key;
+            this.matcher = matcher;
+        }
+    }
+
     private final TinkerTransactionGraph graph;
 
     static {
@@ -105,7 +132,7 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
 
     @Override
     public <T extends TraversalSource> T begin() {
-        doOpen();
+        ensureTxOpen();
         return super.begin();
     }
 
@@ -169,6 +196,28 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
         txReadElements.get().add(container);
     }
 
+    Set<TinkerElementContainer> getReadElements() {
+        final Set<TinkerElementContainer> set = txReadElements.get();
+        return set == null ? Collections.emptySet() : set;
+    }
+
+    long getStartSequence() {
+        ensureTxOpen();
+        return txStartSequence.get();
+    }
+
+    void recordTemporalRead(final Class<? extends Element> elementClass,
+                            final String key,
+                            final Predicate<Lifetime> matcher) {
+        ensureTxOpen();
+        List<TemporalPredicateRead> list = txTemporalReads.get();
+        if (list == null) {
+            list = new java.util.ArrayList<>(4);
+            txTemporalReads.set(list);
+        }
+        list.add(new TemporalPredicateRead(elementClass, key, matcher));
+    }
+
     /**
      * Try to commit all changes made in current transaction.
      * Workflow:
@@ -223,6 +272,21 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
 
             commitVisibilityLock.writeLock().lock();
             try {
+                if (!changedVertices.isEmpty() || !changedEdges.isEmpty()) {
+                    verifyTemporalPredicateReads(changedVertices, changedEdges);
+                }
+
+                for (final TinkerElementContainer<TinkerVertex> v : changedVertices) {
+                    if (!v.isDeleted() && v.getModified() == null) {
+                        throw new TransactionException("Missing transaction draft for modified vertex");
+                    }
+                }
+                for (final TinkerElementContainer<TinkerEdge> e : changedEdges) {
+                    if (!e.isDeleted() && e.getModified() == null) {
+                        throw new TransactionException("Missing transaction draft for modified edge");
+                    }
+                }
+
                 // update indices
                 final TinkerTransactionalIndex vertexIndex = (TinkerTransactionalIndex) graph.vertexIndex;
                 if (vertexIndex != null) vertexIndex.commit(changedVertices);
@@ -231,14 +295,8 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
 
                 // commit all changes
                 final long commitSeq = commitSequence.incrementAndGet();
-                changedVertices.forEach(v -> {
-                    v.commit(txVersion);
-                    v.setLastCommitSeq(commitSeq);
-                });
-                changedEdges.forEach(e -> {
-                    e.commit(txVersion);
-                    e.setLastCommitSeq(commitSeq);
-                });
+                changedVertices.forEach(v -> commitContainerWithMetadata(v, txVersion, commitSeq));
+                changedEdges.forEach(e -> commitContainerWithMetadata(e, txVersion, commitSeq));
             } finally {
                 commitVisibilityLock.writeLock().unlock();
             }
@@ -264,17 +322,25 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
             }
             throw new TransactionException(ex.getMessage(), ex);
         } finally {
-            // remove elements from graph if not used in other tx's
-            changedVertices.stream().filter(v -> v.canBeRemoved()).forEach(v -> graph.getVertices().remove(v.getElementId()));
-            changedEdges.stream().filter(e -> e.canBeRemoved()).forEach(e -> graph.getEdges().remove(e.getElementId()));
-
             final Set<TinkerElementContainer> readElements = txReadElements.get();
-            if (readElements != null)
-                readElements.stream().forEach(e -> e.reset());
+            if (readElements != null) {
+                readElements.forEach(TinkerElementContainer::rollback);
+            }
+
+            // remove elements from graph if not used in other tx's
+            changedVertices.forEach(v -> evictIfUnused(graph.getVertices(), v));
+            changedEdges.forEach(e -> evictIfUnused(graph.getEdges(), e));
+            if (readElements != null) {
+                for (final TinkerElementContainer<?> r : readElements) {
+                    evictIfUnused(graph.getVertices(), r);
+                    evictIfUnused(graph.getEdges(), r);
+                }
+            }
 
             txChangedVertices.remove();
             txChangedEdges.remove();
             txReadElements.remove();
+            txTemporalReads.remove();
 
             extraLocked.forEach(TinkerElementContainer::releaseLock);
             changedVertices.forEach(v -> v.releaseLock());
@@ -470,6 +536,141 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
         return startSeq != NOT_STARTED && container.getLastCommitSeq() > startSeq;
     }
 
+    private static <T extends TinkerElement> void commitContainerWithMetadata(
+            final TinkerElementContainer<T> container,
+            final long txVersion,
+            final long commitSeq) {
+        final T unmodified = container.getUnmodified();
+        final T modified = container.getModified();
+        final boolean wasAbsentOrDeleted = (unmodified == null);
+        final boolean deleting = container.isDeleted();
+        final boolean temporalChanged = wasAbsentOrDeleted || deleting
+                || hasTemporalLifetimeChange(container)
+                || hasAnyCustomTemporalPropertyChange(unmodified, modified);
+        final Lifetime prevLt = (temporalChanged && unmodified != null)
+                ? TemporalIndex.resolveElementLifetimeForIndex(unmodified)
+                : null;
+
+        container.commit(txVersion);
+        container.setLastCommitSeq(commitSeq);
+        if (wasAbsentOrDeleted && !deleting) {
+            container.setCreatedCommitSeq(commitSeq);
+        }
+        if (temporalChanged) {
+            container.setPrevTemporalLifetime(prevLt);
+            container.setLastTemporalCommitSeq(commitSeq);
+        }
+    }
+
+    private static boolean hasAnyCustomTemporalPropertyChange(final TinkerElement unmodified, final TinkerElement modified) {
+        if (unmodified == null || modified == null) {
+            return unmodified != modified;
+        }
+        final Set<String> keys = new HashSet<>();
+        final Iterator<? extends Property<?>> it1 = unmodified.properties();
+        while (it1.hasNext()) {
+            final Property<?> p = it1.next();
+            if (p.isPresent() && !TemporalIndex.isTemporalPropertyKey(p.key())
+                    && TemporalIndex.toLifetime(p.key(), p.value()) != null) {
+                keys.add(p.key());
+            }
+        }
+        final Iterator<? extends Property<?>> it2 = modified.properties();
+        while (it2.hasNext()) {
+            final Property<?> p = it2.next();
+            if (p.isPresent() && !TemporalIndex.isTemporalPropertyKey(p.key())
+                    && TemporalIndex.toLifetime(p.key(), p.value()) != null) {
+                keys.add(p.key());
+            }
+        }
+        for (final String key : keys) {
+            if (!Objects.equals(TemporalIndex.collectCustomLifetimes(unmodified, key),
+                    TemporalIndex.collectCustomLifetimes(modified, key))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void verifyTemporalPredicateReads(
+            final Set<TinkerElementContainer<TinkerVertex>> changedVertices,
+            final Set<TinkerElementContainer<TinkerEdge>> changedEdges) throws TransactionException {
+        final List<TemporalPredicateRead> reads = txTemporalReads.get();
+        if (reads == null || reads.isEmpty()) {
+            return;
+        }
+        final long startSeq = txStartSequence.get();
+        if (startSeq == NOT_STARTED) {
+            return;
+        }
+        final Set<TinkerElementContainer> readSet = txReadElements.get();
+
+        for (final TemporalPredicateRead read : reads) {
+            final boolean isVertex = Vertex.class.isAssignableFrom(read.elementClass);
+            final Collection<? extends TinkerElementContainer<?>> containers = isVertex
+                    ? graph.getVertices().values()
+                    : graph.getEdges().values();
+            final Set<? extends TinkerElementContainer<?>> ownChanges = isVertex ? changedVertices : changedEdges;
+
+            for (final TinkerElementContainer<?> container : containers) {
+                if (ownChanges.contains(container)) {
+                    continue;
+                }
+                final boolean concurrentTemporal = container.getLastTemporalCommitSeq() > startSeq;
+                final boolean readAndMutated = readSet != null && readSet.contains(container)
+                        && container.updatedOutsideTransaction()
+                        && container.getLastTemporalCommitSeq() > 0L;
+                if (!concurrentTemporal && !readAndMutated) {
+                    continue;
+                }
+
+                if (!container.isDeleted()) {
+                    final TinkerElement committed = container.getUnmodified();
+                    if (committed != null && matchesTemporalRead(committed, read)) {
+                        throw new TransactionException(TEMPORAL_TX_CONFLICT);
+                    }
+                }
+
+                if (Lifetime.TEMPORAL_INTERVALS.equals(read.key)) {
+                    final Lifetime prevLt = container.getPrevTemporalLifetime();
+                    if (prevLt != null && read.matcher.test(prevLt)) {
+                        throw new TransactionException(TEMPORAL_TX_CONFLICT);
+                    }
+                    if (readAndMutated) {
+                        final TinkerElement snapshot = container.getModified();
+                        if (snapshot != null && matchesTemporalRead(snapshot, read)) {
+                            throw new TransactionException(TEMPORAL_TX_CONFLICT);
+                        }
+                    }
+                } else {
+                    if (container.isDeleted()) {
+                        throw new TransactionException(TEMPORAL_TX_CONFLICT);
+                    }
+                    if (readAndMutated) {
+                        final TinkerElement snapshot = container.getModified();
+                        if (snapshot != null && matchesTemporalRead(snapshot, read)) {
+                            throw new TransactionException(TEMPORAL_TX_CONFLICT);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean matchesTemporalRead(final TinkerElement element, final TemporalPredicateRead read) {
+        if (Lifetime.TEMPORAL_INTERVALS.equals(read.key)) {
+            final Lifetime lt = TemporalIndex.resolveElementLifetimeForIndex(element);
+            return lt == null || read.matcher.test(lt);
+        }
+        final List<Lifetime> custom = TemporalIndex.collectCustomLifetimes(element, read.key);
+        for (final Lifetime lt : custom) {
+            if (read.matcher.test(lt)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static <T extends TinkerElement> boolean hasTemporalLifetimeChange(final TinkerElementContainer<T> container) {
         final T modified = container.getModified();
         if (modified == null) {
@@ -484,7 +685,12 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
         if (modHas != unmodHas) {
             return true;
         }
-        return !Objects.equals(Lifetime.getLifetimeFromProperties(unmodified), Lifetime.getLifetimeFromProperties(modified));
+        final Lifetime unmodLt = TemporalIndex.resolveElementLifetimeForIndex(unmodified);
+        final Lifetime modLt = TemporalIndex.resolveElementLifetimeForIndex(modified);
+        if (unmodLt == null || modLt == null) {
+            return true;
+        }
+        return !Objects.equals(unmodLt, modLt);
     }
 
     private static void collectIncidentEdgeIds(final TinkerVertex vertex, final Set<Object> out) {
@@ -526,21 +732,40 @@ final class TinkerTransaction extends AbstractThreadLocalTransaction {
         final TinkerTransactionalIndex edgeIndex = (TinkerTransactionalIndex) graph.edgeIndex;
         if (edgeIndex != null) edgeIndex.rollback();
 
-        // cleanup unused containers
-        if (null != changedVertices)
-            changedVertices.stream().filter(v -> v.canBeRemoved()).forEach(v -> graph.getVertices().remove(v.getElementId()));
-        if (null != changedEdges)
-            changedEdges.stream().filter(e -> e.canBeRemoved()).forEach(e -> graph.getEdges().remove(e.getElementId()));
-
         final Set<TinkerElementContainer> readElements = txReadElements.get();
-        if (readElements != null)
-            readElements.stream().forEach(e -> e.reset());
+        if (readElements != null) {
+            readElements.forEach(TinkerElementContainer::rollback);
+        }
+
+        // cleanup unused containers
+        if (null != changedVertices) {
+            changedVertices.forEach(v -> evictIfUnused(graph.getVertices(), v));
+        }
+        if (null != changedEdges) {
+            changedEdges.forEach(e -> evictIfUnused(graph.getEdges(), e));
+        }
+        if (readElements != null) {
+            for (final TinkerElementContainer<?> r : readElements) {
+                evictIfUnused(graph.getVertices(), r);
+                evictIfUnused(graph.getEdges(), r);
+            }
+        }
 
         txChangedVertices.remove();
         txChangedEdges.remove();
         txReadElements.remove();
+        txTemporalReads.remove();
 
         txNumber.set(NOT_STARTED);
         txStartSequence.set(NOT_STARTED);
+    }
+
+    private static <E extends TinkerElement> void evictIfUnused(
+            final Map<Object, TinkerElementContainer<E>> map,
+            final TinkerElementContainer<?> container) {
+        if (container.canBeRemoved()) {
+            map.computeIfPresent(container.getElementId(),
+                    (k, current) -> (current == container && container.canBeRemoved()) ? null : current);
+        }
     }
 }

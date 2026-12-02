@@ -24,7 +24,10 @@ import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertex;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertex;
 
 import java.util.Collections;
 import java.util.Iterator;
@@ -33,6 +36,8 @@ import java.util.Iterator;
  * @author Marko A. Rodriguez (http://markorodriguez.com)
  */
 public class ReferenceVertex extends ReferenceElement<Vertex> implements Vertex {
+
+    private Lifetime temporalScope;
 
     private ReferenceVertex() {
 
@@ -48,6 +53,17 @@ public class ReferenceVertex extends ReferenceElement<Vertex> implements Vertex 
 
     public ReferenceVertex(final Vertex vertex) {
         super(vertex);
+        if (vertex instanceof TemporalVertex) {
+            this.temporalScope = ((TemporalVertex) vertex).getLifetime();
+        } else if (vertex instanceof ReferenceVertex) {
+            this.temporalScope = ((ReferenceVertex) vertex).temporalScope;
+        } else if (vertex instanceof DetachedVertex) {
+            this.temporalScope = ((DetachedVertex) vertex).getTemporalScope();
+        }
+    }
+
+    public Lifetime getTemporalScope() {
+        return this.temporalScope;
     }
 
     @Override

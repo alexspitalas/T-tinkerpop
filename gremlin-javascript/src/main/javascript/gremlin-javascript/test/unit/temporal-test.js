@@ -339,4 +339,170 @@ describe('Temporal Support (T-TinkerPop)', function () {
     assert.ok(unpacked.value.equals(lt));
     assert.ok(unpacked.generalizedRelation.equals(rel));
   });
+
+  it('should round-trip sentinel Dates (G2) and serialize 64-bit BigInt bounds as GraphBinary Long (G3)', function () {
+    // G2: Date(Long.MIN_VALUE) and Date(Long.MAX_VALUE) over GraphBinary and GraphSON
+    for (const ms of [Lifetime.MIN_MILLIS, Lifetime.MAX_MILLIS]) {
+      const buf = Buffer.alloc(10);
+      buf[0] = 0x04; // DataType.DATE
+      buf[1] = 0x00;
+      buf.writeBigInt64BE(ms, 2);
+
+      const decoded = graphBinary.anySerializer.deserialize(buf);
+      assert.ok(decoded.v instanceof Date);
+      assert.ok(!Number.isNaN(decoded.v.getTime()), 'Deserialized sentinel Date must not be Invalid Date');
+      assert.strictEqual(new Interval(decoded.v, Lifetime.MAX_MILLIS).startMillis, ms);
+
+      const reencoded = graphBinary.anySerializer.serialize(decoded.v);
+      assert.deepStrictEqual(reencoded, buf);
+
+      const gs3 = new GraphSON3Reader().read({ '@type': 'g:Date', '@value': ms.toString() });
+      assert.ok(gs3 instanceof Date && !Number.isNaN(gs3.getTime()));
+      assert.strictEqual(new Interval(gs3, Lifetime.MAX_MILLIS).startMillis, ms);
+
+      const gs3Float = new GraphSON3Reader().read(JSON.parse(`{"@type":"g:Date","@value":${ms.toString()}}`));
+      assert.ok(gs3Float instanceof Date && !Number.isNaN(gs3Float.getTime()));
+      assert.strictEqual(new Interval(gs3Float, Lifetime.MAX_MILLIS).startMillis, ms);
+    }
+
+    // G3: BigInt outside safe Number range in temporal steps must serialize as DataType.LONG (0x02), not BIGINTEGER (0x23)
+    const g = traversal().withGraph(new Graph());
+    const t = g.V().tbfs(temporalPathTarget.EARLIEST_ARRIVAL, Lifetime.MIN_MILLIS);
+    const stepArg = t.getBytecode().stepInstructions[1][2];
+    const encodedArg = graphBinary.anySerializer.serialize(stepArg);
+    assert.strictEqual(encodedArg[0], graphBinary.DataType.LONG);
+    assert.strictEqual(encodedArg.readBigInt64BE(2), Lifetime.MIN_MILLIS);
+
+    const script = new gremlin.process.Translator('g').translate(t.getBytecode());
+    assert.ok(script.includes('-9223372036854775808L'), script);
+  });
+
+  it('should deserialize TemporalP("all") in GraphSON (G5) and export/translate temporal strategies (G6)', function () {
+    const lt = Lifetime.from(100, 200);
+    const v2All = {
+      '@type': 'g:TemporalP',
+      '@value': {
+        predicate: 'all',
+        value: [
+          { '@type': 'g:Temporal', '@value': 'overlaps' },
+          { '@type': 'g:Lifetime', '@value': '100:200' },
+        ],
+      },
+    };
+    const v3All = {
+      '@type': 'g:TemporalP',
+      '@value': {
+        predicate: 'all',
+        value: {
+          '@type': 'g:List',
+          '@value': [
+            { '@type': 'g:Temporal', '@value': 'overlaps' },
+            { '@type': 'g:Lifetime', '@value': '100:200' },
+          ],
+        },
+      },
+    };
+    const decV2 = new GraphSON2Reader().read(v2All);
+    const decV3 = new GraphSON3Reader().read(v3All);
+    assert.ok(decV2 instanceof TemporalP && decV2.value.equals(lt));
+    assert.strictEqual(decV2.quantifier, temporalQuantifier.ALL);
+    assert.strictEqual(decV2.negated, false);
+    assert.ok(decV3 instanceof TemporalP && decV3.value.equals(lt));
+
+    assert.strictEqual(
+      gremlin.process.TemporalGraphViewStrategy,
+      gremlin.process.traversalStrategy.TemporalGraphViewStrategy,
+    );
+    assert.strictEqual(
+      gremlin.process.TemporalGraphStepStrategy,
+      gremlin.process.traversalStrategy.TemporalGraphStepStrategy,
+    );
+
+    const g = traversal().withGraph(new Graph());
+    const stratTraversal = g
+      .withStrategies(new gremlin.process.TemporalGraphViewStrategy(), new gremlin.process.TemporalGraphStepStrategy())
+      .V();
+    const stratScript = new gremlin.process.Translator('g').translate(stratTraversal.getBytecode());
+    assert.strictEqual(
+      stratScript,
+      'g.withStrategies(TemporalGraphViewStrategy.instance(), TemporalGraphStepStrategy.instance()).V()',
+    );
+
+    const compScript = new gremlin.process.Translator('g').translate(g.withComputer().V().getBytecode());
+    assert.strictEqual(compScript, 'g.withStrategies(new VertexProgramStrategy()).V()');
+  });
+
+  it('should preserve 64-bit Longs in GraphSON/GraphBinary and expose temporalOptions ANY/ALL & TemporalShortestPath.edges (G7)', function () {
+    const writer = new gremlin.structure.io.GraphSON3Writer();
+    assert.strictEqual(
+      writer.write(gremlin.structure.toLong('9223372036854775807')),
+      '{"@type":"g:Int64","@value":9223372036854775807}',
+    );
+    assert.strictEqual(
+      writer.write(gremlin.structure.toLong(42)),
+      '{"@type":"g:Int64","@value":42}',
+    );
+
+    const bigReader = new GraphSON3Reader({ deserializeLongAsBigInt: true });
+    const parsedResp = bigReader.readResponse(
+      Buffer.from('{"max":{"@type":"g:Int64","@value":9223372036854775807},"min":{"@type":"g:Int64","@value":-9223372036854775808}}'),
+    );
+    assert.strictEqual(parsedResp.max, 9223372036854775807n);
+    assert.strictEqual(parsedResp.min, -9223372036854775808n);
+
+    const gbBuf = graphBinary.longSerializer.serialize(9223372036854775807n, true);
+    graphBinary.deserializeLongAsBigInt = true;
+    try {
+      const decLong = graphBinary.longSerializer.deserialize(gbBuf, true);
+      assert.strictEqual(decLong.v, 9223372036854775807n);
+    } finally {
+      delete graphBinary.deserializeLongAsBigInt;
+    }
+
+    assert.strictEqual(temporalOptions.ANY, 'ANY');
+    assert.strictEqual(temporalOptions.ALL, 'ALL');
+    assert.strictEqual(temporalOptions.any, 'ANY');
+    assert.strictEqual(temporalOptions.all, 'ALL');
+    assert.strictEqual(TemporalShortestPath.edges, '~tinkerpop.shortestPath.edges');
+  });
+
+  it('should handle second-pass regressions: sentinel g:Date GraphSON, Date Translator, and strict intervals', function () {
+    const gs3Writer = new GraphSON3Writer();
+    const gs3Reader = new GraphSON3Reader(); // default options (deserializeLongAsBigInt = false)
+    const gs2Writer = new GraphSON2Writer();
+    const gs2Reader = new GraphSON2Reader();
+
+    // 1. Sentinel MAX_MILLIS Date (9223372036854775807n) must NOT round to 9223372036854775808 in GraphSON!
+    const maxDateResp = gs3Reader.readResponse(Buffer.from('{"@type":"g:Date","@value":9223372036854775807}'));
+    assert.strictEqual(maxDateResp._rawEpochMillis, 9223372036854775807n);
+    const writtenGs3 = gs3Writer.write(maxDateResp);
+    assert.ok(writtenGs3.includes('9223372036854775807'), `Unexpected GraphSON3 Date output: ${writtenGs3}`);
+    assert.ok(!writtenGs3.includes('9223372036854775808'), `Overflowed int64 in GraphSON3: ${writtenGs3}`);
+
+    const nearMaxResp = gs2Reader.readResponse(Buffer.from('{"@type":"g:Date","@value":9223372036854775806}'));
+    assert.strictEqual(nearMaxResp._rawEpochMillis, 9223372036854775806n);
+    const writtenGs2 = gs2Writer.write(nearMaxResp);
+    assert.ok(writtenGs2.includes('9223372036854775806'));
+
+    // Multi-key GraphSON2 user map with extra keys must not be treated as a g:Int64 wrapper
+    const userMap = gs2Reader.readResponse(
+      Buffer.from('{"@type":"g:Int64","@value":123,"extra":"keep"}'),
+    );
+    assert.ok(userMap);
+
+    // 2. Translator converts Date and sentinel Date to new Date(<ms>L)
+    const g = traversal().withGraph(new Graph());
+    const tr = new gremlin.process.Translator('g');
+    assert.strictEqual(tr.translate(g.V().atTime(new Date(1500)).getBytecode()), 'g.V().atTime(new Date(1500L))');
+    assert.strictEqual(
+      tr.translate(g.V().atTime(maxDateResp).getBytecode()),
+      'g.V().atTime(new Date(9223372036854775807L))',
+    );
+
+    // 3. Lifetime.fromTemporalIntervals accepts leading '+' and rejects empty comma segments
+    assert.ok(Lifetime.fromTemporalIntervals('+100:+200').equals(Lifetime.from(100, 200)));
+    for (const bad of ['100:200,', ',100:200', '100:200,,300:400', ',,', '   ']) {
+      assert.throws(() => Lifetime.fromTemporalIntervals(bad), /temporalIntervals/);
+    }
+  });
 });

@@ -395,4 +395,105 @@ public class TemporalBfsIntegrationTest {
         final Object deserialized = reader.readObject(new java.io.ByteArrayInputStream(out.toByteArray()), Object.class);
         assertEquals(msg, deserialized);
     }
+
+    @Test
+    public void shouldTraverseUntimedStaticEdgesAndRespectEndpointLifetimes() {
+        // Regression test for C1: untimed edges in tbfs, temporalShortestPath, sequentialPath, and continuousPath
+        final TinkerGraph graph = TinkerGraph.open();
+        final GraphTraversalSource g = graph.traversal();
+
+        final Vertex a = g.addV("airport").property("name", "A").next();
+        final Vertex b = g.addV("airport").property("name", "B").next();
+        final Vertex c = g.addV("airport").property("name", "C").next();
+        final Vertex d = g.addV("airport").property("name", "D").next();
+
+        // A --[100, 200)--> B --(untimed transfer)--> C --[250, 300)--> D
+        g.addE("route").from(a).to(b).lifetime(100L, 200L).next();
+        g.addE("route").from(b).to(c).next(); // untimed ("always valid")
+        g.addE("route").from(c).to(d).lifetime(250L, 300L).next();
+
+        final Map<Vertex, Long> fwdArrival = g.V(a).tbfs(0L, TemporalPathTarget.EARLIEST_ARRIVAL, Direction.OUT, "route").next();
+        assertEquals(Long.valueOf(200L), fwdArrival.get(b));
+        assertEquals(Long.valueOf(200L), fwdArrival.get(c));
+        assertEquals(Long.valueOf(300L), fwdArrival.get(d));
+
+        final Map<Vertex, Long> bwdDep = g.V(d).tbfs(400L, TemporalPathTarget.LATEST_DEPARTURE, Direction.IN, "route").next();
+        assertEquals(Long.valueOf(250L), bwdDep.get(c));
+        assertEquals(Long.valueOf(250L), bwdDep.get(b));
+        assertEquals(Long.valueOf(100L), bwdDep.get(a));
+
+        final List<Path> olapPaths = g.withComputer().V(a)
+                .temporalShortestPath(TemporalPathTarget.EARLIEST_ARRIVAL, 0L)
+                .with("edges", Direction.OUT)
+                .with("target", __.has("name", "D"))
+                .toList();
+        assertEquals(1, olapPaths.size());
+        assertEquals(4, olapPaths.get(0).size());
+
+        final List<Object> seqReached = g.V(a)
+                .sequentialPath("route")
+                .sequentialPath("route")
+                .sequentialPath("route")
+                .values("name")
+                .toList();
+        assertEquals(java.util.Collections.singletonList("D"), seqReached);
+
+        // Endpoint vertex lifetimes must constrain untimed edges in continuousPath vs sequentialPath
+        final TinkerGraph vGraph = TinkerGraph.open();
+        final GraphTraversalSource vg = vGraph.traversal();
+        final Vertex v1 = vg.addV("p").property("name", "v1").lifetime(0L, 10L).next();
+        final Vertex v2 = vg.addV("p").property("name", "v2").lifetime(5L, 20L).next();
+        final Vertex v3 = vg.addV("p").property("name", "v3").lifetime(15L, 30L).next();
+        vg.addE("knows").from(v1).to(v2).next(); // effective [5, 10)
+        vg.addE("knows").from(v2).to(v3).next(); // effective [15, 20)
+
+        // v1 and v3 never coexist ([5, 10) ∩ [15, 20) = ∅), so continuousPath must be empty
+        assertEquals(0, vg.V(v1).continuousPath("knows").continuousPath("knows").toList().size());
+        // sequentialPath crosses v1->v2 at t=5 and v2->v3 at t=15
+        assertEquals(1, vg.V(v1).sequentialPath("knows").sequentialPath("knows").toList().size());
+    }
+
+    @Test
+    public void shouldDefaultOlapTemporalShortestPathDirectionByTarget() {
+        // Regression test for C2: temporalShortestPath() must default to OUT for forward targets and IN for backward targets
+        final TinkerGraph graph = TinkerGraph.open();
+        final GraphTraversalSource g = graph.traversal();
+
+        final Vertex x = g.addV("airport").property("name", "X").next();
+        final Vertex a = g.addV("airport").property("name", "A").next();
+        final Vertex b = g.addV("airport").property("name", "B").next();
+
+        // X --[100, 200)--> A --[300, 400)--> B
+        g.addE("flight").from(x).to(a).lifetime(100L, 200L).next();
+        g.addE("flight").from(a).to(b).lifetime(300L, 400L).next();
+
+        // Forward from A (without .with("edges", ...)) must reach A and B ONLY (must NOT traverse X->A backwards!)
+        final List<Path> fwdPaths = g.withComputer().V(a)
+                .temporalShortestPath(TemporalPathTarget.EARLIEST_ARRIVAL, 0L)
+                .toList();
+        assertEquals(2, fwdPaths.size());
+        for (final Path p : fwdPaths) {
+            org.junit.Assert.assertFalse("Forward temporalShortestPath must not reach upstream X",
+                    p.objects().contains(x));
+        }
+
+        // Backward from A (without .with("edges", ...)) must reach A and X ONLY (must NOT traverse A->B forwards!)
+        final List<Path> bwdPaths = g.withComputer().V(a)
+                .temporalShortestPath(TemporalPathTarget.LATEST_DEPARTURE, 500L)
+                .toList();
+        assertEquals(2, bwdPaths.size());
+        for (final Path p : bwdPaths) {
+            org.junit.Assert.assertFalse("Backward temporalShortestPath must not reach downstream B",
+                    p.objects().contains(b));
+        }
+
+        // 0-arg temporalShortestPath().with(TARGET, "LATEST_DEPARTURE") must also update default direction to IN
+        final List<Path> configuredBwd = g.withComputer().V(a)
+                .temporalShortestPath()
+                .with(TemporalShortestPathVertexProgram.TARGET, "LATEST_DEPARTURE")
+                .with(TemporalShortestPathVertexProgram.INITIAL_TIME, 500L)
+                .with("target", __.has("name", "X"))
+                .toList();
+        assertEquals(1, configuredBwd.size());
+    }
 }

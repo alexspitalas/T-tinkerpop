@@ -100,9 +100,27 @@ public final class TemporalPageRankVertexProgramStep extends VertexProgramStep i
         if (!(value instanceof Number)) {
             throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
         }
+        if (value instanceof java.math.BigInteger) {
+            final java.math.BigInteger bi = (java.math.BigInteger) value;
+            if (bi.signum() < 0 || bi.bitLength() > 63) {
+                throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
+            }
+            return bi.longValue();
+        }
+        if (value instanceof java.math.BigDecimal) {
+            try {
+                final long millis = ((java.math.BigDecimal) value).longValueExact();
+                if (millis < 0L) {
+                    throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
+                }
+                return millis;
+            } catch (final ArithmeticException ex) {
+                throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument", ex);
+            }
+        }
         if (value instanceof Double || value instanceof Float) {
             final double d = ((Number) value).doubleValue();
-            if (!Double.isFinite(d) || d < 0.0d || d != Math.rint(d) || d > Long.MAX_VALUE) {
+            if (!Double.isFinite(d) || d < 0.0d || d != Math.rint(d) || d >= (double) Long.MAX_VALUE) {
                 throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
             }
         }
@@ -128,7 +146,7 @@ public final class TemporalPageRankVertexProgramStep extends VertexProgramStep i
                 .bucketMillis(this.bucketMillis)
                 .activeWindow(this.activeWindow);
 
-        if (this.previousTraversalVertexProgram()) {
+        if (this.previousTraversalVertexProgram() && !this.isPrecededByMidTraversalGraphStep()) {
             builder.scopedByHaltedTraversers(true);
             if (memory != null && memory.exists(TraversalVertexProgram.HALTED_TRAVERSERS)) {
                 builder.haltedTraversers(memory.<TraverserSet<Vertex>>get(TraversalVertexProgram.HALTED_TRAVERSERS));
@@ -152,14 +170,8 @@ public final class TemporalPageRankVertexProgramStep extends VertexProgramStep i
 
     @Override
     public int hashCode() {
-        return super.hashCode()
-                ^ Double.hashCode(this.alpha)
-                ^ Double.hashCode(this.beta)
-                ^ this.propertyName.hashCode()
-                ^ Boolean.hashCode(this.normalize)
-                ^ Long.hashCode(this.bucketMillis)
-                ^ Objects.hashCode(this.activeWindow)
-                ^ this.parameters.hashCode();
+        return java.util.Objects.hash(super.hashCode(), this.alpha, this.beta, this.propertyName,
+                this.normalize, this.bucketMillis, this.activeWindow, this.parameters);
     }
 
     @Override

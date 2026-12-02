@@ -643,4 +643,62 @@ public class GremlinGroovyScriptEngineTest {
         final Object values = engine.eval("values");
         assertEquals(Column.values, values);
     }
+
+    @Test
+    public void shouldResolveLifetimeModeEnumInGremlinGroovyScriptEngine() throws Exception {
+        final GremlinGroovyScriptEngine engine = new GremlinGroovyScriptEngine();
+        assertEquals(org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep.LifetimeMode.REPLACE,
+                engine.eval("LifetimeMode.REPLACE"));
+        assertEquals(org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep.LifetimeMode.ADD,
+                engine.eval("LifetimeMode.ADD"));
+        assertEquals(org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep.LifetimeMode.DROP,
+                engine.eval("LifetimeMode.DROP"));
+    }
+
+    @Test
+    public void shouldExecuteGroovyTranslatedTemporalTraversalsEndToEnd() throws Exception {
+        final GremlinGroovyScriptEngine engine = new GremlinGroovyScriptEngine();
+        final org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource g =
+                org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph.instance().traversal();
+        final javax.script.Bindings bindings = engine.createBindings();
+        bindings.put("g", g);
+
+        final org.apache.tinkerpop.gremlin.structure.temporal.Lifetime lt1 =
+                org.apache.tinkerpop.gremlin.structure.temporal.Lifetime.from(100L, 300L);
+        final org.apache.tinkerpop.gremlin.structure.temporal.Lifetime lt2 =
+                org.apache.tinkerpop.gremlin.structure.temporal.Lifetime.from(200L, 400L).addInterval(600L, 700L);
+        final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation gr =
+                new org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation(2, 2, 0, 2);
+        final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation gir =
+                new org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation(
+                        new org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation(2, 2, 0, 1), gr);
+
+        // 1. Live inject + TemporalP evaluation via GroovyTranslator -> GremlinGroovyScriptEngine
+        final org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversal<?, ?> liveEval =
+                g.inject(lt1, org.apache.tinkerpop.gremlin.structure.temporal.Lifetime.from(800L, 900L))
+                        .is(org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(lt2).any());
+        final String liveScript = org.apache.tinkerpop.gremlin.process.traversal.translator.GroovyTranslator.of("g")
+                .translate(liveEval.asAdmin().getBytecode()).getScript();
+        final org.apache.tinkerpop.gremlin.process.traversal.Traversal<?, ?> evaluated =
+                (org.apache.tinkerpop.gremlin.process.traversal.Traversal<?, ?>) engine.eval(liveScript, bindings);
+        assertEquals(java.util.Collections.singletonList(lt1), evaluated.toList());
+
+        // 2. Full DSL & token surface (Lifetime.Interval, GeneralizedIntervalRelation, DropMode, TemporalOptions, TemporalShortestPath)
+        final org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversal<?, ?> complex = g
+                .<Object>inject(new org.apache.tinkerpop.gremlin.structure.temporal.Lifetime.Interval(10L, 20L))
+                .V()
+                .has("span", org.apache.tinkerpop.gremlin.process.traversal.P.neq("none")
+                        .and((org.apache.tinkerpop.gremlin.process.traversal.P) org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(lt2, gir).any().negate()))
+                .temporalOverlaps(lt2).with(org.apache.tinkerpop.gremlin.process.traversal.step.util.TemporalOptions.quantifier,
+                        org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ANY)
+                .dropInterval(100L, 200L, org.apache.tinkerpop.gremlin.structure.temporal.Lifetime.DropMode.HARD)
+                .temporalShortestPath()
+                .with(org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.TemporalShortestPath.target,
+                        org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget.LATEST_DEPARTURE);
+        final String complexScript = org.apache.tinkerpop.gremlin.process.traversal.translator.GroovyTranslator.of("g")
+                .translate(complex.asAdmin().getBytecode()).getScript();
+        final org.apache.tinkerpop.gremlin.process.traversal.Traversal<?, ?> parsedComplex =
+                (org.apache.tinkerpop.gremlin.process.traversal.Traversal<?, ?>) engine.eval(complexScript, bindings);
+        assertEquals(complex.asAdmin().getSteps(), parsedComplex.asAdmin().getSteps());
+    }
 }

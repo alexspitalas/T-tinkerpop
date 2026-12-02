@@ -37,7 +37,8 @@ from gremlin_python.process.traversal import Barrier, Binding, Bytecode, Cardina
                                              Operator, Order, Pick, Pop, P, Scope, TextP, Traversal, Traverser, \
                                              TraversalStrategy, T, Temporal, TemporalQuantifier, LifetimeMode, \
                                              DropMode, TemporalPathTarget, TemporalP, Lifetime, Interval, \
-                                             GeneralizedRelation, GeneralizedIntervalRelation
+                                             GeneralizedRelation, GeneralizedIntervalRelation, \
+                                             _SentinelDateTime, _epoch_millis_to_datetime
 from gremlin_python.process.graph_traversal import GraphTraversal
 from gremlin_python.structure.graph import Graph, Edge, Property, Vertex, VertexProperty, Path
 from gremlin_python.structure.io.util import HashableDict, SymbolUtil
@@ -343,13 +344,16 @@ class DateIO(_GraphBinaryTypeIO):
 
     @classmethod
     def dictify(cls, obj, writer, to_extend, as_value=False, nullable=True):
-        try:
-            timestamp_seconds = calendar.timegm(obj.utctimetuple())
-            pts = timestamp_seconds * 1e3 + getattr(obj, 'microsecond', 0) / 1e3
-        except AttributeError:
-            pts = calendar.timegm(obj.timetuple()) * 1e3
-
-        ts = int(round(pts))
+        raw_ms = getattr(obj, '_raw_millis', None)
+        if raw_ms is not None:
+            ts = int(raw_ms)
+        else:
+            try:
+                timestamp_seconds = calendar.timegm(obj.utctimetuple())
+                pts = timestamp_seconds * 1e3 + getattr(obj, 'microsecond', 0) / 1e3
+            except AttributeError:
+                pts = calendar.timegm(obj.timetuple()) * 1e3
+            ts = int(round(pts))
         cls.prefix_bytes(cls.graphbinary_type, as_value, nullable, to_extend)
         to_extend.extend(int64_pack(ts))
         return to_extend
@@ -357,8 +361,11 @@ class DateIO(_GraphBinaryTypeIO):
     @classmethod
     def objectify(cls, buff, reader, nullable=True):
         return cls.is_null(buff, reader,
-                           lambda b, r: datetime.datetime.utcfromtimestamp(int64_unpack(b.read(8)) / 1000.0),
+                           lambda b, r: _epoch_millis_to_datetime(int64_unpack(b.read(8))),
                            nullable)
+
+
+_serializers[_SentinelDateTime] = DateIO
 
 
 # Based on current implementation, this class must always be declared before FloatIO.
@@ -946,6 +953,41 @@ class PSerializer(_GraphBinaryTypeIO):
 
         return to_extend
 
+    @classmethod
+    def objectify(cls, buff, reader, nullable=True):
+        return cls.is_null(buff, reader, cls._read_p, nullable)
+
+    @classmethod
+    def _read_p(cls, b, r):
+        pred_name = r.to_object(b, DataType.string, False)
+        length = cls.read_int(b)
+        if length < 0:
+            raise ValueError("Invalid negative P argument count: %d" % length)
+        args = [r.read_object(b) for _ in range(length)]
+        if pred_name == "and":
+            if length < 2:
+                raise ValueError("Connective 'and' P requires at least 2 arguments, got %d" % length)
+            acc = args[0]
+            for nxt in args[1:]:
+                acc = acc.and_(nxt) if hasattr(acc, "and_") else P("and", acc, nxt)
+            return acc
+        if pred_name == "or":
+            if length < 2:
+                raise ValueError("Connective 'or' P requires at least 2 arguments, got %d" % length)
+            acc = args[0]
+            for nxt in args[1:]:
+                acc = acc.or_(nxt) if hasattr(acc, "or_") else P("or", acc, nxt)
+            return acc
+        if pred_name == "not" and length == 1:
+            return P.not_(args[0])
+        if pred_name in ("within", "without"):
+            return P(pred_name, list(args))
+        if length == 1:
+            return P(pred_name, args[0])
+        if length == 2:
+            return P(pred_name, args[0], args[1])
+        return P(pred_name, list(args))
+
 
 class DTIO(_EnumIO):
     graphbinary_type = DataType.dt
@@ -1069,6 +1111,39 @@ class TextPSerializer(_GraphBinaryTypeIO):
             writer.to_dict(a, to_extend)
 
         return to_extend
+
+    @classmethod
+    def objectify(cls, buff, reader, nullable=True):
+        return cls.is_null(buff, reader, cls._read_p, nullable)
+
+    @classmethod
+    def _read_p(cls, b, r):
+        pred_name = r.to_object(b, DataType.string, False)
+        length = cls.read_int(b)
+        if length < 0:
+            raise ValueError("Invalid negative P argument count: %d" % length)
+        args = [r.read_object(b) for _ in range(length)]
+        if pred_name == "and":
+            if length < 2:
+                raise ValueError("Connective 'and' P requires at least 2 arguments, got %d" % length)
+            acc = args[0]
+            for nxt in args[1:]:
+                acc = acc.and_(nxt) if hasattr(acc, "and_") else P("and", acc, nxt)
+            return acc
+        if pred_name == "or":
+            if length < 2:
+                raise ValueError("Connective 'or' P requires at least 2 arguments, got %d" % length)
+            acc = args[0]
+            for nxt in args[1:]:
+                acc = acc.or_(nxt) if hasattr(acc, "or_") else P("or", acc, nxt)
+            return acc
+        if pred_name == "not" and length == 1:
+            return P.not_(args[0])
+        if length == 1:
+            return TextP(pred_name, args[0])
+        if length == 2:
+            return TextP(pred_name, args[0], args[1])
+        return TextP(pred_name, list(args))
 
 
 class BulkSetDeserializer(_GraphBinaryTypeIO):

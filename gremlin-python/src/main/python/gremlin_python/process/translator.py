@@ -29,6 +29,7 @@ import numbers
 import re
 
 from gremlin_python.process.traversal import *
+from gremlin_python.process.traversal import _SentinelDateTime
 from gremlin_python.process.strategies import *
 from gremlin_python.structure.graph import Vertex, Edge, VertexProperty
 from datetime import datetime
@@ -73,6 +74,8 @@ class Translator:
     def fixup(self, v):
         if isinstance(v, str):
             return f'{v!r}'  # use repr() format for canonical string rep
+        elif isinstance(v, _SentinelDateTime):
+            return f'new Date({v.epoch_millis}L)'
         elif type(v) == datetime:
             return self.process_date(v)
         elif type(v) == bool:
@@ -290,6 +293,8 @@ class Translator:
                     script += f'{tmp.split("_")[0]}{tmp.split("_")[1].capitalize()}' if tmp.find('_') else tmp
                 elif isinstance(p, TraversalStrategy):  # this will capture all strategies
                     script += self.process_strategy(p)
+                elif isinstance(p, _SentinelDateTime):
+                    script += f'new Date({p.epoch_millis}L)'
                 elif type(p) == datetime:
                     script += self.process_date(p)
                 elif p == WithOptions.tokens:

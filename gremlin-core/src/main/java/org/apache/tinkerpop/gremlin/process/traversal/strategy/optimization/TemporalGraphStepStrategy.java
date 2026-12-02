@@ -103,4 +103,8 @@ public final class TemporalGraphStepStrategy
     public static TemporalGraphStepStrategy instance() {
         return INSTANCE;
     }
+
+    private Object readResolve() {
+        return INSTANCE;
+    }
 }

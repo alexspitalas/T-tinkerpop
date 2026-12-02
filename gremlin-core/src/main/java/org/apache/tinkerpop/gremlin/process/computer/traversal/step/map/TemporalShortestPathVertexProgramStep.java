@@ -30,6 +30,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.Traverser;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__;
 import org.apache.tinkerpop.gremlin.process.traversal.step.Configuring;
 import org.apache.tinkerpop.gremlin.process.traversal.step.TraversalParent;
+import org.apache.tinkerpop.gremlin.process.traversal.step.filter.WindowStep;
 import org.apache.tinkerpop.gremlin.process.traversal.step.util.Parameters;
 import org.apache.tinkerpop.gremlin.process.traversal.traverser.TraverserRequirement;
 import org.apache.tinkerpop.gremlin.process.traversal.traverser.util.TraverserSet;
@@ -58,14 +59,20 @@ public final class TemporalShortestPathVertexProgramStep extends VertexProgramSt
     private Parameters parameters = new Parameters();
     private PureTraversal<Vertex, ?> targetVertexFilter = TemporalShortestPathVertexProgram.DEFAULT_VERTEX_FILTER_TRAVERSAL.clone();
     private PureTraversal<Vertex, Edge> edgeTraversal = TemporalShortestPathVertexProgram.DEFAULT_EDGE_TRAVERSAL.clone();
+    private PureTraversal<Vertex, Edge> customEdgeTraversal = null;
     private PureTraversal<Edge, Number> distanceTraversal = TemporalShortestPathVertexProgram.DEFAULT_DISTANCE_TRAVERSAL.clone();
+    private boolean explicitEdgeTraversal = false;
+    private boolean explicitInitialTime = false;
+    private Lifetime activeWindow = null;
     private Number maxDistance;
     private boolean includeEdges;
     private TemporalPathTarget target = TemporalPathTarget.EARLIEST_ARRIVAL;
-    private long initialTime = 0L;
+    private long initialTime = TemporalShortestPathVertexProgram.defaultInitialTimeFor(TemporalPathTarget.EARLIEST_ARRIVAL);
 
     public TemporalShortestPathVertexProgramStep(final Traversal.Admin<?, ?> traversal) {
         super(traversal);
+        this.initialTime = TemporalShortestPathVertexProgram.defaultInitialTimeFor(this.target);
+        rebuildEdgeTraversal();
     }
 
     public TemporalShortestPathVertexProgramStep(final Traversal.Admin<?, ?> traversal,
@@ -75,6 +82,18 @@ public final class TemporalShortestPathVertexProgramStep extends VertexProgramSt
         if (target != null)
             this.target = target;
         this.initialTime = initialTime;
+        this.explicitInitialTime = true;
+        rebuildEdgeTraversal();
+    }
+
+    private void rebuildEdgeTraversal() {
+        final Traversal.Admin<Vertex, Edge> base = (this.explicitEdgeTraversal && this.customEdgeTraversal != null)
+                ? this.customEdgeTraversal.getPure()
+                : TemporalShortestPathVertexProgram.defaultEdgeTraversalFor(this.target);
+        if (this.activeWindow != null) {
+            base.addStep(new WindowStep<>(base, this.activeWindow));
+        }
+        this.edgeTraversal = new PureTraversal<>(this.integrateChild(base));
     }
 
     void setTargetVertexFilter(final Traversal filterTraversal) {
@@ -86,7 +105,14 @@ public final class TemporalShortestPathVertexProgramStep extends VertexProgramSt
     }
 
     public void setEdgeTraversal(final Traversal edgeTraversal) {
-        this.edgeTraversal = new PureTraversal<>(this.integrateChild(edgeTraversal.asAdmin()));
+        this.explicitEdgeTraversal = true;
+        this.customEdgeTraversal = new PureTraversal<>(edgeTraversal.asAdmin().clone());
+        rebuildEdgeTraversal();
+    }
+
+    public void setActiveWindow(final Lifetime activeWindow) {
+        this.activeWindow = activeWindow;
+        rebuildEdgeTraversal();
     }
 
     void setDistanceTraversal(final Traversal distanceTraversal) {
@@ -102,12 +128,20 @@ public final class TemporalShortestPathVertexProgramStep extends VertexProgramSt
     }
 
     public void setTarget(final TemporalPathTarget target) {
-        if (target != null)
+        if (target != null) {
             this.target = target;
+            if (!this.explicitInitialTime) {
+                this.initialTime = TemporalShortestPathVertexProgram.defaultInitialTimeFor(this.target);
+            }
+            if (!this.explicitEdgeTraversal) {
+                rebuildEdgeTraversal();
+            }
+        }
     }
 
     public void setInitialTime(final long initialTime) {
         this.initialTime = initialTime;
+        this.explicitInitialTime = true;
     }
 
     @Override
@@ -119,13 +153,24 @@ public final class TemporalShortestPathVertexProgramStep extends VertexProgramSt
                 final String key = (String) keyValues[i];
                 final Object value = keyValues[i + 1];
                 if (ShortestPath.target.equals(key) || "target".equals(key)
+                        || "targetVertexFilter".equals(key)
                         || TemporalShortestPathVertexProgram.TARGET_VERTEX_FILTER.equals(key)) {
+                    final boolean filterOnlyKey = "targetVertexFilter".equals(key)
+                            || TemporalShortestPathVertexProgram.TARGET_VERTEX_FILTER.equals(key);
                     if (value instanceof Traversal) {
                         setTargetVertexFilter((Traversal) value);
                         continue;
+                    } else if (!filterOnlyKey && value instanceof TemporalPathTarget) {
+                        setTarget((TemporalPathTarget) value);
+                        continue;
+                    } else if (!filterOnlyKey && value instanceof String) {
+                        setTarget(TemporalPathTarget.valueOf((String) value));
+                        continue;
                     }
-                    throw new IllegalArgumentException(key + " requires a Traversal as its argument");
+                    throw new IllegalArgumentException(key + " requires a Traversal" +
+                            (filterOnlyKey ? "" : " or TemporalPathTarget") + " as its argument");
                 } else if (ShortestPath.edges.equals(key) || "edges".equals(key)
+                        || "edgeTraversal".equals(key)
                         || TemporalShortestPathVertexProgram.EDGE_TRAVERSAL.equals(key)) {
                     if (value instanceof Traversal) {
                         setEdgeTraversal((Traversal) value);
@@ -160,9 +205,12 @@ public final class TemporalShortestPathVertexProgramStep extends VertexProgramSt
                     } else if (value instanceof String) {
                         setTarget(TemporalPathTarget.valueOf((String) value));
                         continue;
+                    } else if (value instanceof Traversal) {
+                        setTargetVertexFilter((Traversal) value);
+                        continue;
                     }
-                    throw new IllegalArgumentException(key + " requires a TemporalPathTarget or String as its argument");
-                } else if (TemporalShortestPathVertexProgram.INITIAL_TIME.equals(key)) {
+                    throw new IllegalArgumentException(key + " requires a TemporalPathTarget, String, or Traversal as its argument");
+                } else if ("initialTime".equals(key) || TemporalShortestPathVertexProgram.INITIAL_TIME.equals(key)) {
                     setInitialTime(Lifetime.toTemporalMillis(value));
                     continue;
                 }
@@ -257,7 +305,11 @@ public final class TemporalShortestPathVertexProgramStep extends VertexProgramSt
         final TemporalShortestPathVertexProgramStep clone = (TemporalShortestPathVertexProgramStep) super.clone();
         clone.targetVertexFilter = this.targetVertexFilter.clone();
         clone.edgeTraversal = this.edgeTraversal.clone();
+        clone.customEdgeTraversal = this.customEdgeTraversal != null ? this.customEdgeTraversal.clone() : null;
         clone.distanceTraversal = this.distanceTraversal.clone();
+        clone.explicitEdgeTraversal = this.explicitEdgeTraversal;
+        clone.explicitInitialTime = this.explicitInitialTime;
+        clone.activeWindow = this.activeWindow;
         clone.parameters = this.parameters.clone();
         return clone;
     }

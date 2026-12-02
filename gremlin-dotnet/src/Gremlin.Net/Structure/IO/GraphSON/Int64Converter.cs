@@ -29,6 +29,9 @@ namespace Gremlin.Net.Structure.IO.GraphSON
     {
         protected override string GraphSONTypeName => "Int64";
         
-        protected override dynamic FromJsonElement(JsonElement graphson) => graphson.GetInt64();
+        protected override dynamic FromJsonElement(JsonElement graphson) =>
+            graphson.ValueKind == JsonValueKind.String
+                ? long.Parse(graphson.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
+                : graphson.GetInt64();
     }
 }

@@ -1680,6 +1680,10 @@ public class __ {
         return __.<A>start().temporalBefore(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalBefore(final Object referenceTarget) {
+        return __.<A>start().temporalBefore(referenceTarget);
+    }
+
     /**
      * Creates an anonymous traversal with a temporal AFTER filter.
      *
@@ -1697,6 +1701,10 @@ public class __ {
 
     public static <A> GraphTraversal<A, A> temporalAfter(final Lifetime.Interval referenceInterval) {
         return __.<A>start().temporalAfter(referenceInterval);
+    }
+
+    public static <A> GraphTraversal<A, A> temporalAfter(final Object referenceTarget) {
+        return __.<A>start().temporalAfter(referenceTarget);
     }
 
     /**
@@ -1718,6 +1726,10 @@ public class __ {
         return __.<A>start().temporalMeets(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalMeets(final Object referenceTarget) {
+        return __.<A>start().temporalMeets(referenceTarget);
+    }
+
     /**
      * Creates an anonymous traversal with a temporal MET BY filter.
      *
@@ -1735,6 +1747,10 @@ public class __ {
 
     public static <A> GraphTraversal<A, A> temporalMetBy(final Lifetime.Interval referenceInterval) {
         return __.<A>start().temporalMetBy(referenceInterval);
+    }
+
+    public static <A> GraphTraversal<A, A> temporalMetBy(final Object referenceTarget) {
+        return __.<A>start().temporalMetBy(referenceTarget);
     }
 
     /**
@@ -1756,6 +1772,10 @@ public class __ {
         return __.<A>start().temporalOverlaps(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalOverlaps(final Object referenceTarget) {
+        return __.<A>start().temporalOverlaps(referenceTarget);
+    }
+
     /**
      * Creates an anonymous traversal with a temporal OVERLAPPED BY filter.
      *
@@ -1773,6 +1793,10 @@ public class __ {
 
     public static <A> GraphTraversal<A, A> temporalOverlappedBy(final Lifetime.Interval referenceInterval) {
         return __.<A>start().temporalOverlappedBy(referenceInterval);
+    }
+
+    public static <A> GraphTraversal<A, A> temporalOverlappedBy(final Object referenceTarget) {
+        return __.<A>start().temporalOverlappedBy(referenceTarget);
     }
 
     /**
@@ -1794,6 +1818,10 @@ public class __ {
         return __.<A>start().temporalStarts(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalStarts(final Object referenceTarget) {
+        return __.<A>start().temporalStarts(referenceTarget);
+    }
+
     /**
      * Creates an anonymous traversal with a temporal STARTED BY filter.
      *
@@ -1811,6 +1839,10 @@ public class __ {
 
     public static <A> GraphTraversal<A, A> temporalStartedBy(final Lifetime.Interval referenceInterval) {
         return __.<A>start().temporalStartedBy(referenceInterval);
+    }
+
+    public static <A> GraphTraversal<A, A> temporalStartedBy(final Object referenceTarget) {
+        return __.<A>start().temporalStartedBy(referenceTarget);
     }
 
     /**
@@ -1832,6 +1864,10 @@ public class __ {
         return __.<A>start().temporalFinishes(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalFinishes(final Object referenceTarget) {
+        return __.<A>start().temporalFinishes(referenceTarget);
+    }
+
     /**
      * Creates an anonymous traversal with a temporal FINISHED BY filter.
      *
@@ -1849,6 +1885,10 @@ public class __ {
 
     public static <A> GraphTraversal<A, A> temporalFinishedBy(final Lifetime.Interval referenceInterval) {
         return __.<A>start().temporalFinishedBy(referenceInterval);
+    }
+
+    public static <A> GraphTraversal<A, A> temporalFinishedBy(final Object referenceTarget) {
+        return __.<A>start().temporalFinishedBy(referenceTarget);
     }
 
     /**
@@ -1870,6 +1910,10 @@ public class __ {
         return __.<A>start().temporalDuring(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalDuring(final Object referenceTarget) {
+        return __.<A>start().temporalDuring(referenceTarget);
+    }
+
     /**
      * Creates an anonymous traversal with a temporal CONTAINS filter.
      *
@@ -1887,6 +1931,10 @@ public class __ {
 
     public static <A> GraphTraversal<A, A> temporalContains(final Lifetime.Interval referenceInterval) {
         return __.<A>start().temporalContains(referenceInterval);
+    }
+
+    public static <A> GraphTraversal<A, A> temporalContains(final Object referenceTarget) {
+        return __.<A>start().temporalContains(referenceTarget);
     }
 
     /**
@@ -1908,6 +1956,10 @@ public class __ {
         return __.<A>start().temporalEquals(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalEquals(final Object referenceTarget) {
+        return __.<A>start().temporalEquals(referenceTarget);
+    }
+
     /**
      * Creates an anonymous traversal with a temporal INTERSECTS filter.
      *
@@ -1927,6 +1979,10 @@ public class __ {
         return __.<A>start().temporalIntersects(referenceInterval);
     }
 
+    public static <A> GraphTraversal<A, A> temporalIntersects(final Object referenceTarget) {
+        return __.<A>start().temporalIntersects(referenceTarget);
+    }
+
     public static <A> GraphTraversal<A, A> temporalDisjoint(final Element referenceElement) {
         return __.<A>start().temporalDisjoint(referenceElement);
     }
@@ -1937,6 +1993,10 @@ public class __ {
 
     public static <A> GraphTraversal<A, A> temporalDisjoint(final Lifetime.Interval referenceInterval) {
         return __.<A>start().temporalDisjoint(referenceInterval);
+    }
+
+    public static <A> GraphTraversal<A, A> temporalDisjoint(final Object referenceTarget) {
+        return __.<A>start().temporalDisjoint(referenceTarget);
     }
 
     /**

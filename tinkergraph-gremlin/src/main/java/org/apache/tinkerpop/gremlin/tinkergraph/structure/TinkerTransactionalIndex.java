@@ -28,14 +28,15 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiPredicate;
-import java.util.stream.Collectors;
 
 /**
  * Transactional property and temporal interval-tree index for {@link TinkerTransactionGraph}.
@@ -59,12 +60,14 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
 
     private static final class TxTemporalEntry<T extends TinkerElement> {
         final T element;
-        final List<Lifetime> lifetimes; // empty list acts as a tombstone
+        final List<Lifetime> lifetimes; // empty list acts as a tombstone unless invalid == true
+        final boolean invalid;
         final long generation;
 
-        TxTemporalEntry(final T element, final Collection<Lifetime> lifetimes, final long generation) {
+        TxTemporalEntry(final T element, final Collection<Lifetime> lifetimes, final boolean invalid, final long generation) {
             this.element = element;
             this.lifetimes = normalizeEntryLifetimes(lifetimes);
+            this.invalid = invalid;
             this.generation = generation;
         }
 
@@ -115,11 +118,20 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
     }
 
     private void putTxTemporal(final String key, final T element, final Lifetime lifetime) {
+        putTxTemporal(key, element, lifetime, false);
+    }
+
+    private void putTxTemporal(final String key, final T element, final Lifetime lifetime, final boolean invalid) {
         putTxTemporalAll(key, element,
-                (lifetime == null || lifetime.isEmpty()) ? Collections.emptyList() : Collections.singletonList(lifetime));
+                (lifetime == null || lifetime.isEmpty()) ? Collections.emptyList() : Collections.singletonList(lifetime),
+                invalid);
     }
 
     private void putTxTemporalAll(final String key, final T element, final Collection<Lifetime> lifetimes) {
+        putTxTemporalAll(key, element, lifetimes, false);
+    }
+
+    private void putTxTemporalAll(final String key, final T element, final Collection<Lifetime> lifetimes, final boolean invalid) {
         Map<String, Map<Object, TxTemporalEntry<T>>> perKey = txTemporal.get();
         if (perKey == null) {
             perKey = new HashMap<>();
@@ -127,7 +139,7 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         }
         final long gen = currentGeneration(key);
         perKey.computeIfAbsent(key, k -> new HashMap<>())
-                .put(element.id(), new TxTemporalEntry<>(element, lifetimes, gen));
+                .put(element.id(), new TxTemporalEntry<>(element, lifetimes, invalid, gen));
     }
 
     private boolean hasTxTemporalKey(final String key) {
@@ -148,18 +160,32 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         }
     }
 
-    private List<T> getNotModifiedElements(final String key, final Object value) {
-        final Map<Object, Set<TinkerElementContainer<T>>> keyMap = index.get(key);
-        if (null == keyMap)
-            return new ArrayList<>();
+    private boolean isActiveTxElement(final T element) {
+        if (element == null || element.removed) {
+            return false;
+        }
+        final TinkerTransactionGraph txGraph = (TinkerTransactionGraph) graph;
+        final TinkerElementContainer<?> container = Vertex.class.isAssignableFrom(indexClass)
+                ? txGraph.getVertices().get(element.id())
+                : txGraph.getEdges().get(element.id());
+        return container != null && !container.isDeleted() && container.get() == element;
+    }
 
-        Set<TinkerElementContainer<T>> set = keyMap.get(indexable(value));
-        if (null == set)
-            return new ArrayList<>();
-
-        return set.stream().
-                filter(e -> !e.isChanged() && e.get() != null).
-                map(e -> e.get()).collect(Collectors.toList());
+    private boolean hasIndexedPropertyValue(final T element, final String key, final Object indexableValue) {
+        if (element == null || element.removed) {
+            return false;
+        }
+        if (org.apache.tinkerpop.gremlin.structure.T.label.getAccessor().equals(key)) {
+            return Objects.equals(indexable(element.label()), indexableValue);
+        }
+        final Iterator<? extends Property<Object>> it = element.properties(key);
+        while (it.hasNext()) {
+            final Property<Object> p = it.next();
+            if (p.isPresent() && Objects.equals(indexable(p.value()), indexableValue)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Set<T> getModifiedElements(final String key, final Object value) {
@@ -176,14 +202,81 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
 
     @Override
     public List<T> get(final String key, final Object value) {
-        final List<T> notModifiedElements = getNotModifiedElements(key, value);
-        final Set<T> modifiedElements = getModifiedElements(key, value);
-        if (modifiedElements != null)
-            modifiedElements.forEach(e -> {
-                if (!notModifiedElements.contains(e)) notModifiedElements.add(e);
-            });
+        graph.tx().readWrite();
+        final TinkerTransaction tx = (TinkerTransaction) graph.tx();
+        final long startSeq = tx.getStartSequence();
+        final Object indexableValue = indexable(value);
+        final List<T> results = new ArrayList<>();
+        final Set<Object> seenIds = new HashSet<>();
 
-        return notModifiedElements;
+        final Map<Object, Set<TinkerElementContainer<T>>> keyMap = index.get(key);
+        if (keyMap != null) {
+            final Set<TinkerElementContainer<T>> set = keyMap.get(indexableValue);
+            if (set != null) {
+                tx.commitVisibilityLock.readLock().lock();
+                try {
+                    for (final TinkerElementContainer<T> container : set) {
+                        if (container.isDeleted()) {
+                            continue;
+                        }
+                        if (container.isChanged()) {
+                            final T draft = container.getModified();
+                            if (draft != null && isActiveTxElement(draft)
+                                    && hasIndexedPropertyValue(draft, key, indexableValue)
+                                    && seenIds.add(draft.id())) {
+                                results.add(draft);
+                            }
+                            continue;
+                        }
+                        if (container.isReadInCurrentTx()) {
+                            final T snapshot = container.getModified();
+                            if (snapshot != null && !snapshot.removed
+                                    && hasIndexedPropertyValue(snapshot, key, indexableValue)
+                                    && seenIds.add(snapshot.id())) {
+                                results.add(snapshot);
+                            }
+                            continue;
+                        }
+                        if (container.getCreatedCommitSeq() > startSeq) {
+                            continue;
+                        }
+                        final T cloned = container.getWithClone(tx);
+                        if (cloned != null && !cloned.removed && seenIds.add(cloned.id())) {
+                            results.add(cloned);
+                        }
+                    }
+                } finally {
+                    tx.commitVisibilityLock.readLock().unlock();
+                }
+            }
+        }
+
+        for (final TinkerElementContainer rawRead : tx.getReadElements()) {
+            if (rawRead.isDeleted() || rawRead.isChanged()) {
+                continue;
+            }
+            final Object mod = rawRead.getModified();
+            if (mod != null && indexClass.isAssignableFrom(mod.getClass())) {
+                final T snapshot = (T) mod;
+                if (!snapshot.removed && hasIndexedPropertyValue(snapshot, key, indexableValue)
+                        && seenIds.add(snapshot.id())) {
+                    results.add(snapshot);
+                }
+            }
+        }
+
+        final Set<T> modifiedElements = getModifiedElements(key, value);
+        if (modifiedElements != null) {
+            for (final T elem : modifiedElements) {
+                if (elem != null && isActiveTxElement(elem)
+                        && hasIndexedPropertyValue(elem, key, indexableValue)
+                        && seenIds.add(elem.id())) {
+                    results.add(elem);
+                }
+            }
+        }
+
+        return results;
     }
 
     @Override
@@ -197,17 +290,23 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
             return Collections.emptyList();
         }
         final Temporal temporalOp = (Temporal) predicate;
+        final TinkerTransaction tx = (TinkerTransaction) graph.tx();
+        final long startSeq = tx.getStartSequence();
+        tx.recordTemporalRead(this.indexClass, key,
+                lt -> temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ALL)
+                        || temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ANY));
+
         final TemporalIndexCore<TinkerElementContainer<T>> store = committedTemporal.get(key);
         final Map<String, Map<Object, TxTemporalEntry<T>>> perKey = txTemporal.get();
         final Map<Object, TxTemporalEntry<T>> txMap = perKey != null ? perKey.get(key) : null;
 
-        if (store == null && (txMap == null || txMap.isEmpty())) {
+        if (store == null && (txMap == null || txMap.isEmpty()) && tx.getReadElements().isEmpty()) {
             return Collections.emptyList();
         }
 
         final long expectedGen = currentGeneration(key);
-        final TinkerTransaction tx = (TinkerTransaction) graph.tx();
         final List<T> results = new ArrayList<>();
+        final Set<Object> seenIds = new HashSet<>();
 
         if (store != null) {
             tx.commitVisibilityLock.readLock().lock();
@@ -223,8 +322,14 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
                             continue;
                         }
                     }
+                    if (container.isReadInCurrentTx() && !container.isChanged()) {
+                        continue;
+                    }
+                    if (!container.isChanged() && container.getCreatedCommitSeq() > startSeq) {
+                        continue;
+                    }
                     final T elem = container.getWithClone(tx);
-                    if (elem != null && !elem.removed) {
+                    if (elem != null && !elem.removed && seenIds.add(elem.id())) {
                         results.add(elem);
                     }
                 }
@@ -233,15 +338,49 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
             }
         }
 
+        for (final TinkerElementContainer rawRead : tx.getReadElements()) {
+            if (rawRead.isDeleted() || rawRead.isChanged()) {
+                continue;
+            }
+            if (txMap != null) {
+                final TxTemporalEntry<T> txEntry = txMap.get(rawRead.getElementId());
+                if (txEntry != null && txEntry.generation == expectedGen) {
+                    continue;
+                }
+            }
+            final Object mod = rawRead.getModified();
+            if (mod == null || !indexClass.isAssignableFrom(mod.getClass())) {
+                continue;
+            }
+            final T snapshot = (T) mod;
+            if (snapshot.removed || seenIds.contains(snapshot.id())) {
+                continue;
+            }
+            if (matchesSnapshotTemporal(snapshot, key, temporalOp, queryLifetime) && seenIds.add(snapshot.id())) {
+                results.add(snapshot);
+            }
+        }
+
         if (txMap != null && !txMap.isEmpty()) {
             for (final TxTemporalEntry<T> entry : txMap.values()) {
-                if (entry.generation != expectedGen || entry.lifetimes.isEmpty() || entry.element.removed) {
+                if (entry.generation != expectedGen || !isActiveTxElement(entry.element)) {
+                    continue;
+                }
+                if (entry.invalid) {
+                    if (seenIds.add(entry.element.id())) {
+                        results.add(entry.element);
+                    }
+                    continue;
+                }
+                if (entry.lifetimes.isEmpty()) {
                     continue;
                 }
                 for (final Lifetime lt : entry.lifetimes) {
                     if (temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ALL)
                             || temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ANY)) {
-                        results.add(entry.element);
+                        if (seenIds.add(entry.element.id())) {
+                            results.add(entry.element);
+                        }
                         break;
                     }
                 }
@@ -251,6 +390,27 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         return results;
     }
 
+    private boolean matchesSnapshotTemporal(final T snapshot,
+                                            final String key,
+                                            final Temporal temporalOp,
+                                            final Lifetime queryLifetime) {
+        if (Lifetime.TEMPORAL_INTERVALS.equals(key)) {
+            final Lifetime lt = TemporalIndex.resolveElementLifetimeForIndex(snapshot);
+            if (lt == null) {
+                return TemporalIndex.hasInvalidElementLifetime(snapshot);
+            }
+            return !lt.isEmpty() && (temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ALL)
+                    || temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ANY));
+        }
+        for (final Lifetime lt : TemporalIndex.collectCustomLifetimes(snapshot, key)) {
+            if (temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ALL)
+                    || temporalOp.test(lt, queryLifetime, Temporal.Quantifier.ANY)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     public void syncElementLifetime(final T element) {
         if (element == null || !this.indexClass.isAssignableFrom(element.getClass())) {
@@ -258,9 +418,11 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         }
         if (this.indexedKeys.contains(Lifetime.TEMPORAL_INTERVALS)) {
             if (element.removed) {
-                putTxTemporal(Lifetime.TEMPORAL_INTERVALS, element, null);
+                putTxTemporal(Lifetime.TEMPORAL_INTERVALS, element, null, false);
             } else {
-                putTxTemporal(Lifetime.TEMPORAL_INTERVALS, element, TemporalIndex.resolveElementLifetimeForIndex(element));
+                final Lifetime resolved = TemporalIndex.resolveElementLifetimeForIndex(element);
+                final boolean invalid = (resolved == null && TemporalIndex.hasInvalidElementLifetime(element));
+                putTxTemporal(Lifetime.TEMPORAL_INTERVALS, element, resolved, invalid);
             }
         }
     }
@@ -350,8 +512,14 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
 
         for (final String key : this.indexedKeys) {
             if (Lifetime.TEMPORAL_INTERVALS.equals(key)) {
-                committedTemporal.computeIfAbsent(Lifetime.TEMPORAL_INTERVALS, k -> new TemporalIndexCore<>())
-                        .update(container, Lifetime.getLifetimeFromProperties(element));
+                final TemporalIndexCore<TinkerElementContainer<T>> store =
+                        committedTemporal.computeIfAbsent(Lifetime.TEMPORAL_INTERVALS, k -> new TemporalIndexCore<>());
+                final Lifetime resolved = TemporalIndex.resolveElementLifetimeForIndex(element);
+                if (resolved == null && TemporalIndex.hasInvalidElementLifetime(element)) {
+                    store.markInvalid(container);
+                } else {
+                    store.update(container, resolved);
+                }
             } else {
                 final List<Lifetime> lifetimes = TemporalIndex.collectCustomLifetimes(element, key);
                 if (!lifetimes.isEmpty()) {
@@ -412,8 +580,14 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
                     });
                 }
                 if (Lifetime.TEMPORAL_INTERVALS.equals(key)) {
-                    committedTemporal.computeIfAbsent(key, k -> new TemporalIndexCore<>())
-                            .update(container, Lifetime.getLifetimeFromProperties(committed));
+                    final TemporalIndexCore<TinkerElementContainer<T>> store =
+                            committedTemporal.computeIfAbsent(key, k -> new TemporalIndexCore<>());
+                    final Lifetime resolved = TemporalIndex.resolveElementLifetimeForIndex(committed);
+                    if (resolved == null && TemporalIndex.hasInvalidElementLifetime(committed)) {
+                        store.markInvalid(container);
+                    } else {
+                        store.update(container, resolved);
+                    }
                 } else {
                     final List<Lifetime> committedLifetimes = TemporalIndex.collectCustomLifetimes(committed, key);
                     if (!committedLifetimes.isEmpty()) {
@@ -440,7 +614,9 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
                         }
                     }
                     if (Lifetime.TEMPORAL_INTERVALS.equals(key)) {
-                        putTxTemporal(key, draft, TemporalIndex.resolveElementLifetimeForIndex(draft));
+                        final Lifetime resolved = TemporalIndex.resolveElementLifetimeForIndex(draft);
+                        final boolean invalid = (resolved == null && TemporalIndex.hasInvalidElementLifetime(draft));
+                        putTxTemporal(key, draft, resolved, invalid);
                     } else {
                         final List<Lifetime> draftLifetimes = TemporalIndex.collectCustomLifetimes(draft, key);
                         if (!draftLifetimes.isEmpty()) {

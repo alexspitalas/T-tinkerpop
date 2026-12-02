@@ -545,4 +545,25 @@ public class TemporalPathFilterLogicTest {
         final Edge p3 = mockMultiIntervalEdge(200, 200);
         assertTrue(continuousStep.filter(mockTraverser(p3, mockPath(p1, p2, p3))));
     }
+
+    @Test
+    public void shouldSupportStaticUntimedEdgesInSequentialPaths() {
+        final Edge e1 = mockMultiIntervalEdge(100, 200);
+        final Edge untimed = Mockito.mock(Edge.class);
+        final Edge e3Valid = mockMultiIntervalEdge(250, 300);
+        final Edge e3TooEarly = mockMultiIntervalEdge(150, 180);
+
+        final TemporalPathFilterStep<Edge> unboundedSeq = new TemporalPathFilterStep<>(
+                mockTraversal(), TemporalPathFilterStep.TemporalPathType.SEQUENTIAL);
+        assertTrue(unboundedSeq.filter(mockTraverser(untimed, mockPath(e1, untimed))));
+        assertTrue(unboundedSeq.filter(mockTraverser(e3Valid, mockPath(e1, untimed, e3Valid))));
+        assertFalse(unboundedSeq.filter(mockTraverser(e3TooEarly, mockPath(e1, untimed, e3TooEarly))));
+
+        // Bounded delay [10, 30]: e1 ends at 200 -> untimed can be crossed in [210, 230] -> next edge can start in [220, 260]
+        final TemporalPathFilterStep<Edge> boundedSeq = new TemporalPathFilterStep<>(
+                mockTraversal(), TemporalPathFilterStep.TemporalPathType.SEQUENTIAL, 10L, 30L, false);
+        assertTrue(boundedSeq.filter(mockTraverser(e3Valid, mockPath(e1, untimed, e3Valid))));
+        final Edge e3TooLate = mockMultiIntervalEdge(270, 300);
+        assertFalse(boundedSeq.filter(mockTraverser(e3TooLate, mockPath(e1, untimed, e3TooLate))));
+    }
 }

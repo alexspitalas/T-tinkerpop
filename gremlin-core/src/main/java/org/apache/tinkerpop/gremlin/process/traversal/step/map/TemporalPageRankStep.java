@@ -131,9 +131,27 @@ public final class TemporalPageRankStep<S> extends AbstractStep<S, S> implements
         if (!(value instanceof Number)) {
             throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
         }
+        if (value instanceof java.math.BigInteger) {
+            final java.math.BigInteger bi = (java.math.BigInteger) value;
+            if (bi.signum() < 0 || bi.bitLength() > 63) {
+                throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
+            }
+            return bi.longValue();
+        }
+        if (value instanceof java.math.BigDecimal) {
+            try {
+                final long millis = ((java.math.BigDecimal) value).longValueExact();
+                if (millis < 0L) {
+                    throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
+                }
+                return millis;
+            } catch (final ArithmeticException ex) {
+                throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument", ex);
+            }
+        }
         if (value instanceof Double || value instanceof Float) {
             final double d = ((Number) value).doubleValue();
-            if (!Double.isFinite(d) || d < 0.0d || d != Math.rint(d) || d > Long.MAX_VALUE) {
+            if (!Double.isFinite(d) || d < 0.0d || d != Math.rint(d) || d >= (double) Long.MAX_VALUE) {
                 throw new IllegalArgumentException("TemporalPageRank.bucketMillis requires a non-negative integral Number as its argument");
             }
         }
@@ -163,15 +181,22 @@ public final class TemporalPageRankStep<S> extends AbstractStep<S, S> implements
         computed = true;
         final Map<Object, Vertex> scopedVertices = new LinkedHashMap<>();
         final Map<Object, Lifetime> vertexContexts = new LinkedHashMap<>();
+        final Set<Object> unwindowedVertices = new HashSet<>();
 
         while (this.starts.hasNext()) {
             final Traverser.Admin<S> traverser = this.starts.next();
             if (!(traverser.get() instanceof Vertex))
                 throw new IllegalArgumentException("temporalPageRank() can only be applied to vertex traversers");
             final Vertex vertex = (Vertex) traverser.get();
-            scopedVertices.putIfAbsent(vertex.id(), baseVertex(vertex));
+            final Object vid = vertex.id();
+            scopedVertices.putIfAbsent(vid, baseVertex(vertex));
             if (vertex instanceof TemporalVertex) {
-                vertexContexts.putIfAbsent(vertex.id(), ((TemporalVertex) vertex).getLifetime());
+                if (!unwindowedVertices.contains(vid)) {
+                    vertexContexts.merge(vid, ((TemporalVertex) vertex).getLifetime(), Lifetime::union);
+                }
+            } else {
+                unwindowedVertices.add(vid);
+                vertexContexts.remove(vid);
             }
             traverser.setStepId(this.getNextStep().getId());
             this.barrier.add(traverser);
@@ -302,9 +327,8 @@ public final class TemporalPageRankStep<S> extends AbstractStep<S, S> implements
 
     @Override
     public int hashCode() {
-        return super.hashCode() ^ Double.hashCode(this.alpha) ^ Double.hashCode(this.beta) ^
-                this.propertyName.hashCode() ^ Boolean.hashCode(this.normalize) ^
-                Long.hashCode(this.bucketMillis) ^ this.parameters.hashCode();
+        return java.util.Objects.hash(super.hashCode(), this.alpha, this.beta, this.propertyName,
+                this.normalize, this.bucketMillis, this.parameters);
     }
 
     @Override

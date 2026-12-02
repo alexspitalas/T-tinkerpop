@@ -336,6 +336,8 @@ func initDeserializers() {
 		directionType:      enumReader,
 		dtType:             enumReader,
 		bindingType:        bindingReader,
+		pType:              pReader,
+		textPType:          textPReader,
 
 		// Temporal (T-TinkerPop)
 		temporalPType:                   temporalPReader,

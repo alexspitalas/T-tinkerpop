@@ -106,18 +106,121 @@ public final class LifetimeHelper {
 
     /**
      * Resolves the effective {@link Lifetime} of an element during a traversal by intersecting its persisted
-     * lifetime from properties with any active temporal decorator scope (from {@code atTime()} or {@code window()}).
+     * lifetime from properties with its incident vertex lifetime(s) (for edges and vertex properties) and any
+     * active temporal decorator scope (from {@code atTime()} or {@code window()}).
      */
     public static Lifetime resolveEffectiveLifetime(final Element element) {
-        final Lifetime persisted = Lifetime.getLifetimeFromProperties(element);
-        final Element unwrappedTemporal = Lifetime.unwrapTemporalElement(element);
-        if (element != unwrappedTemporal && element instanceof TemporalElement) {
-            final Lifetime contextWindow = ((TemporalElement) element).getLifetime();
-            if (contextWindow != null) {
-                return persisted.intersection(contextWindow);
+        final Element base = Lifetime.unwrapElement(element);
+        Lifetime effective = Lifetime.getLifetimeFromProperties(base);
+
+        if (base instanceof Edge && !effective.isEmpty()) {
+            final Edge edge = (Edge) base;
+            final Vertex outV = edge.outVertex();
+            if (outV != null && Lifetime.hasLifetimeProperties(outV)) {
+                effective = effective.intersection(Lifetime.getLifetimeFromProperties(outV));
+            }
+            if (!effective.isEmpty()) {
+                final Vertex inV = edge.inVertex();
+                if (inV != null && !inV.equals(outV) && Lifetime.hasLifetimeProperties(inV)) {
+                    effective = effective.intersection(Lifetime.getLifetimeFromProperties(inV));
+                }
+            }
+        } else if (base instanceof VertexProperty && !effective.isEmpty()) {
+            final Vertex parent = ((VertexProperty<?>) base).element();
+            if (parent != null && Lifetime.hasLifetimeProperties(parent)) {
+                effective = effective.intersection(Lifetime.getLifetimeFromProperties(parent));
             }
         }
-        return persisted;
+
+        if (!effective.isEmpty()) {
+            final Element unwrappedTemporal = Lifetime.unwrapTemporalElement(element);
+            if (element != unwrappedTemporal && element instanceof TemporalElement) {
+                final Lifetime contextWindow = ((TemporalElement) element).getLifetime();
+                if (contextWindow != null) {
+                    effective = effective.intersection(contextWindow);
+                }
+            }
+        }
+        return effective;
+    }
+
+    /**
+     * Returns {@code true} if the edge has no bounded temporal event intervals of its own (either untimed or
+     * explicitly {@link Lifetime#UNBOUNDED}), meaning it acts as a static structural link continuously traversable
+     * at any instant within its resolved effective lifetime.
+     */
+    public static boolean isStaticEdge(final Edge edge) {
+        if (edge == null) {
+            return false;
+        }
+        final Element base = Lifetime.unwrapElement(edge);
+        return !Lifetime.hasLifetimeProperties(base) || Lifetime.getLifetimeFromProperties(base).isUnbounded();
+    }
+
+    /**
+     * Returns the greatest discrete millisecond instant contained in an interval {@code [start, end)} under
+     * half-open semantics (with {@code [t, t]} representing instant {@code t} and {@link Lifetime#UNBOUNDED}
+     * spanning {@code [MIN_MILLIS, MAX_MILLIS]}).
+     */
+    public static long intervalMaxInstant(final long start, final long end) {
+        if (start == end) {
+            return start;
+        }
+        if (start <= Lifetime.MIN_MILLIS && end >= Lifetime.MAX_MILLIS) {
+            return Lifetime.MAX_MILLIS;
+        }
+        return end - 1L;
+    }
+
+    /**
+     * Binary search for the index of the first interval in {@code lifetime} containing at least one valid instant
+     * {@code >= time}, or {@code -1} if none exists.
+     */
+    public static int findFirstInstantIntervalAtOrAfter(final Lifetime lifetime, final long time) {
+        final long[] raw = lifetime.getRawIntervals();
+        final int n = raw.length >>> 1;
+        if (n == 0) {
+            return -1;
+        }
+        int low = 0;
+        int high = n - 1;
+        int result = -1;
+        while (low <= high) {
+            final int mid = (low + high) >>> 1;
+            final long maxInst = intervalMaxInstant(raw[mid << 1], raw[(mid << 1) + 1]);
+            if (maxInst >= time) {
+                result = mid;
+                high = mid - 1;
+            } else {
+                low = mid + 1;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Binary search for the index of the last interval in {@code lifetime} containing at least one valid instant
+     * {@code <= time}, or {@code -1} if none exists.
+     */
+    public static int findLastInstantIntervalAtOrBefore(final Lifetime lifetime, final long time) {
+        final long[] raw = lifetime.getRawIntervals();
+        final int n = raw.length >>> 1;
+        if (n == 0) {
+            return -1;
+        }
+        int low = 0;
+        int high = n - 1;
+        int result = -1;
+        while (low <= high) {
+            final int mid = (low + high) >>> 1;
+            if (raw[mid << 1] <= time) {
+                result = mid;
+                low = mid + 1;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return result;
     }
 
     /**

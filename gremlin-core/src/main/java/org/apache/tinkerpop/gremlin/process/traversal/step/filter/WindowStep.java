@@ -56,7 +56,7 @@ public final class WindowStep<S> extends FilterStep<S> {
 
     public WindowStep(final Traversal.Admin traversal, final Lifetime window) {
         super(traversal);
-        this.window = window;
+        this.window = Objects.requireNonNull(window, "Temporal window cannot be null");
     }
 
     @Override

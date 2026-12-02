@@ -92,11 +92,22 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                         Lifetime lifetime = resolveEdgeLifetime(e);
                         if (lifetime.isEmpty()) continue;
 
-                        // Multi-interval sweep: find the first valid interval after currentTime
-                        final int optimalIdx = lifetime.getFirstIntervalIndexStartingAfter(currentTime);
+                        // Multi-interval sweep: find the first valid interval (or instant on a static edge) after currentTime
+                        final boolean isStatic = org.apache.tinkerpop.gremlin.util.LifetimeHelper.isStaticEdge(e);
+                        final int optimalIdx = isStatic
+                                ? org.apache.tinkerpop.gremlin.util.LifetimeHelper.findFirstInstantIntervalAtOrAfter(lifetime, currentTime)
+                                : lifetime.getFirstIntervalIndexStartingAfter(currentTime);
                         if (optimalIdx >= 0) {
-                            long bestStart = lifetime.getStartMillis(optimalIdx);
-                            long bestEnd = lifetime.getEndMillis(optimalIdx);
+                            final long bestStart;
+                            final long bestEnd;
+                            if (isStatic) {
+                                final long instant = Math.max(currentTime, lifetime.getStartMillis(optimalIdx));
+                                bestStart = instant;
+                                bestEnd = instant;
+                            } else {
+                                bestStart = lifetime.getStartMillis(optimalIdx);
+                                bestEnd = lifetime.getEndMillis(optimalIdx);
+                            }
                             Vertex nextVertex = direction == Direction.OUT ? e.inVertex() : (direction == Direction.IN ? e.outVertex() : (u.equals(e.outVertex()) ? e.inVertex() : e.outVertex()));
                             Object nextId = nextVertex.id();
 
@@ -143,11 +154,24 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                         Lifetime lifetime = resolveEdgeLifetime(e);
                         if (lifetime.isEmpty()) continue;
 
-                        // Multi-interval sweep backwards: find the last valid interval ending at or before currentTime
-                        final int optimalIdx = lifetime.getLastIntervalIndexEndingBefore(currentTime);
+                        // Multi-interval sweep backwards: find the last valid interval (or instant on a static edge) at or before currentTime
+                        final boolean isStatic = org.apache.tinkerpop.gremlin.util.LifetimeHelper.isStaticEdge(e);
+                        final int optimalIdx = isStatic
+                                ? org.apache.tinkerpop.gremlin.util.LifetimeHelper.findLastInstantIntervalAtOrBefore(lifetime, currentTime)
+                                : lifetime.getLastIntervalIndexEndingBefore(currentTime);
                         if (optimalIdx >= 0) {
-                            long bestStart = lifetime.getStartMillis(optimalIdx);
-                            long bestEnd = lifetime.getEndMillis(optimalIdx);
+                            final long bestStart;
+                            final long bestEnd;
+                            if (isStatic) {
+                                final long maxInst = org.apache.tinkerpop.gremlin.util.LifetimeHelper.intervalMaxInstant(
+                                        lifetime.getStartMillis(optimalIdx), lifetime.getEndMillis(optimalIdx));
+                                final long instant = Math.min(currentTime, maxInst);
+                                bestStart = instant;
+                                bestEnd = instant;
+                            } else {
+                                bestStart = lifetime.getStartMillis(optimalIdx);
+                                bestEnd = lifetime.getEndMillis(optimalIdx);
+                            }
                             Vertex nextVertex = direction == Direction.OUT ? e.inVertex() : (direction == Direction.IN ? e.outVertex() : (u.equals(e.outVertex()) ? e.inVertex() : e.outVertex()));
                             Object nextId = nextVertex.id();
 

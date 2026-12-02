@@ -522,9 +522,11 @@ const temporal = toEnum(
   'intersects disjoint overlaps precedes succeeds overlappedBy meets metBy during contains eq starts startedBy finishes finishedBy generalized',
 );
 
+const { Long } = require('../utils');
+
 const MIN_MILLIS = -9223372036854775808n;
 const MAX_MILLIS = 9223372036854775807n;
-const STRICT_INT_REGEX = /^-?\d+$/;
+const STRICT_INT_REGEX = /^[+-]?\d+$/;
 
 function assertSignedInt64Millis(val, label = 'Temporal value') {
   if (val < MIN_MILLIS || val > MAX_MILLIS) {
@@ -537,7 +539,7 @@ function parseStrictBigInt(str, context) {
   if (typeof str !== 'string' || !STRICT_INT_REGEX.test(str)) {
     throw new Error(`Invalid integer '${str}' in ${context}`);
   }
-  return BigInt(str);
+  return BigInt(str.startsWith('+') ? str.slice(1) : str);
 }
 
 function parseStrictInt(str, context) {
@@ -561,6 +563,9 @@ function toEpochMillisBigInt(value, defaultMillis) {
   if (typeof value === 'bigint') {
     return assertSignedInt64Millis(value);
   }
+  if (value instanceof Long) {
+    return assertSignedInt64Millis(parseStrictBigInt(value.value, 'Long temporal value'));
+  }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       throw new Error(`Invalid temporal number: ${value}`);
@@ -568,6 +573,9 @@ function toEpochMillisBigInt(value, defaultMillis) {
     return assertSignedInt64Millis(BigInt(Math.trunc(value)));
   }
   if (value instanceof Date) {
+    if (typeof value._rawEpochMillis === 'bigint') {
+      return assertSignedInt64Millis(value._rawEpochMillis);
+    }
     const ms = value.getTime();
     if (!Number.isFinite(ms)) {
       throw new Error('Invalid Date for temporal value');
@@ -726,24 +734,20 @@ class Lifetime {
     if (typeof text !== 'string') {
       throw new Error(`Invalid temporalIntervals format: ${text}`);
     }
-    const trimmed = text.trim();
-    if (!trimmed) {
-      return Lifetime.empty();
-    }
-    const ivs = trimmed
-      .split(',')
-      .map((p) => p.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const bounds = part.split(':');
-        if (bounds.length !== 2) {
-          throw new Error(`Invalid temporalIntervals component '${part}'`);
-        }
-        return new Interval(
-          parseStrictBigInt(bounds[0], `temporalIntervals component '${part}'`),
-          parseStrictBigInt(bounds[1], `temporalIntervals component '${part}'`),
-        );
-      });
+    const ivs = text.split(',').map((raw) => {
+      const part = raw.trim();
+      if (!part) {
+        throw new Error(`Invalid empty temporalIntervals component in '${text}'`);
+      }
+      const bounds = part.split(':');
+      if (bounds.length !== 2) {
+        throw new Error(`Invalid temporalIntervals component '${part}'`);
+      }
+      return new Interval(
+        parseStrictBigInt(bounds[0].trim(), `temporalIntervals component '${part}'`),
+        parseStrictBigInt(bounds[1].trim(), `temporalIntervals component '${part}'`),
+      );
+    });
     return new Lifetime(ivs);
   }
 
@@ -1098,6 +1102,7 @@ class TemporalP extends P {
     }
     if (
       predName === 'generalized' ||
+      predName === 'allGeneralized' ||
       predName === 'anyGeneralized' ||
       predName === 'notGeneralized' ||
       predName === 'notAnyGeneralized'
@@ -1285,6 +1290,10 @@ class TemporalShortestPath {
     return 'gremlin.temporalShortestPathVertexProgram.edgeTraversal';
   }
 
+  static get edges() {
+    return '~tinkerpop.shortestPath.edges';
+  }
+
   static get maxDistance() {
     return 'gremlin.temporalShortestPathVertexProgram.maxDistance';
   }
@@ -1296,6 +1305,10 @@ class TemporalShortestPath {
 
 const temporalOptions = {
   quantifier: '~tinkerpop.temporal.quantifier',
+  any: 'ANY',
+  all: 'ALL',
+  ANY: 'ANY',
+  ALL: 'ALL',
 };
 
 module.exports = {

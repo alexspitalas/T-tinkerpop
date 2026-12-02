@@ -23,6 +23,7 @@
 'use strict';
 
 const { Buffer } = require('buffer');
+const { Long } = require('../../../../utils');
 
 module.exports = class LongSerializer {
   constructor(ioc) {
@@ -30,8 +31,8 @@ module.exports = class LongSerializer {
     this.ioc.serializers[ioc.DataType.LONG] = this;
   }
 
-  canBeUsedFor() {
-    // it's not expected to be used, see NumberSerializationStrategy
+  canBeUsedFor(value) {
+    return value instanceof Long;
   }
 
   serialize(item, fullyQualifiedFormat = true) {
@@ -47,7 +48,8 @@ module.exports = class LongSerializer {
       bufs.push(Buffer.from([this.ioc.DataType.LONG, 0x00]));
     }
     const v = Buffer.alloc(8);
-    v.writeBigInt64BE(BigInt(item));
+    const raw = item instanceof Long ? item.value : item;
+    v.writeBigInt64BE(BigInt(raw));
     bufs.push(v);
 
     return Buffer.concat(bufs);
@@ -93,6 +95,9 @@ module.exports = class LongSerializer {
       len += 8;
 
       let v = cursor.readBigInt64BE();
+      if (this.ioc && this.ioc.deserializeLongAsBigInt) {
+        return { v, len };
+      }
       if (v < Number.MIN_SAFE_INTEGER || v > Number.MAX_SAFE_INTEGER) {
         // TODO: It tries to keep the same contract as GraphSON LongSerializer provides.
         // Is it still appropriate to do so? Should we consider LongSerializerNg?

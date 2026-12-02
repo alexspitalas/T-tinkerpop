@@ -32,7 +32,7 @@ from gremlin_python import statics
 from gremlin_python.statics import FloatType, FunctionType, ShortType, IntType, LongType, TypeType, DictType, ListType, SetType, SingleByte, ByteBufferType, SingleChar
 from gremlin_python.process.traversal import Binding, Bytecode, Direction, P, TextP, Traversal, Traverser, \
     TraversalStrategy, T, Temporal, TemporalQuantifier, LifetimeMode, DropMode, TemporalPathTarget, TemporalP, \
-    Lifetime, Interval, GeneralizedRelation, GeneralizedIntervalRelation
+    Lifetime, Interval, GeneralizedRelation, GeneralizedIntervalRelation, _SentinelDateTime, _epoch_millis_to_datetime
 from gremlin_python.structure.graph import Edge, Property, Vertex, VertexProperty, Path
 from gremlin_python.structure.io.util import HashableDict, SymbolUtil
 
@@ -354,19 +354,24 @@ class DateIO(_GraphSONTypeIO):
 
     @classmethod
     def dictify(cls, obj, writer):
-        try:
-            timestamp_seconds = calendar.timegm(obj.utctimetuple())
-            pts = timestamp_seconds * 1e3 + getattr(obj, 'microsecond', 0) / 1e3
-        except AttributeError:
-            pts = calendar.timegm(obj.timetuple()) * 1e3
-
-        ts = int(round(pts))
+        raw_ms = getattr(obj, '_raw_millis', None)
+        if raw_ms is not None:
+            ts = int(raw_ms)
+        else:
+            try:
+                timestamp_seconds = calendar.timegm(obj.utctimetuple())
+                pts = timestamp_seconds * 1e3 + getattr(obj, 'microsecond', 0) / 1e3
+            except AttributeError:
+                pts = calendar.timegm(obj.timetuple()) * 1e3
+            ts = int(round(pts))
         return GraphSONUtil.typed_value(cls.graphson_base_type, ts)
 
     @classmethod
     def objectify(cls, ts, reader):
-        # Python timestamp expects seconds
-        return datetime.datetime.utcfromtimestamp(ts / 1000.0)
+        return _epoch_millis_to_datetime(ts)
+
+
+_serializers[_SentinelDateTime] = DateIO
 
 
 # Based on current implementation, this class must always be declared before FloatIO.
@@ -800,7 +805,7 @@ class TemporalPSerializer(_GraphSONTypeIO):
     def objectify(cls, d, reader):
         pred = d["predicate"]
         val = reader.to_object(d["value"])
-        if pred in ("any", "not", "notAny", "generalized", "anyGeneralized",
+        if pred in ("any", "all", "not", "notAny", "generalized", "allGeneralized", "anyGeneralized",
                     "notGeneralized", "notAnyGeneralized") and isinstance(val, list):
             return TemporalP.from_wire_parts(pred, val)
         return TemporalP.from_wire_parts(pred, [val])

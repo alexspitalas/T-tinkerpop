@@ -153,6 +153,7 @@ type temporalShortestPathOptions struct {
 	InitialTime        string
 	TargetVertexFilter string
 	EdgeTraversal      string
+	Edges              string
 	MaxDistance        string
 	IncludeEdges       string
 }
@@ -162,16 +163,21 @@ var TemporalShortestPath = temporalShortestPathOptions{
 	InitialTime:        "gremlin.temporalShortestPathVertexProgram.initialTime",
 	TargetVertexFilter: "gremlin.temporalShortestPathVertexProgram.targetVertexFilter",
 	EdgeTraversal:      "gremlin.temporalShortestPathVertexProgram.edgeTraversal",
+	Edges:              "~tinkerpop.shortestPath.edges",
 	MaxDistance:        "gremlin.temporalShortestPathVertexProgram.maxDistance",
 	IncludeEdges:       "gremlin.temporalShortestPathVertexProgram.includeEdges",
 }
 
 type temporalOptionsStruct struct {
 	Quantifier string
+	Any        string
+	All        string
 }
 
 var TemporalOptions = temporalOptionsStruct{
 	Quantifier: "~tinkerpop.temporal.quantifier",
+	Any:        "ANY",
+	All:        "ALL",
 }
 
 // Temporal data structures.
@@ -284,16 +290,15 @@ func (l *Lifetime) ToTemporalIntervalsString() string {
 }
 
 func LifetimeFromTemporalIntervals(text string) (*Lifetime, error) {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
+	if text == "" {
 		return EmptyLifetime(), nil
 	}
-	parts := strings.Split(trimmed, ",")
+	parts := strings.Split(text, ",")
 	ivs := make([]Interval, 0, len(parts))
 	for _, raw := range parts {
 		part := strings.TrimSpace(raw)
 		if part == "" {
-			continue
+			return nil, fmt.Errorf("invalid empty temporalIntervals component in %q", text)
 		}
 		bounds := strings.Split(part, ":")
 		if len(bounds) != 2 {
@@ -554,7 +559,7 @@ func temporalPFromWireParts(predName string, args []interface{}) (*TemporalPredi
 		}
 		return tp, nil
 	}
-	if predName == "generalized" || predName == "anyGeneralized" || predName == "notGeneralized" || predName == "notAnyGeneralized" {
+	if predName == "generalized" || predName == "allGeneralized" || predName == "anyGeneralized" || predName == "notGeneralized" || predName == "notAnyGeneralized" {
 		if len(args) < 1 || len(args) > 2 {
 			return nil, fmt.Errorf("expected 1 or 2 arguments for TemporalP.%s, got %d", predName, len(args))
 		}
@@ -921,6 +926,65 @@ func temporalPReader(data *[]byte, i *int) (interface{}, error) {
 		args[j] = val
 	}
 	return temporalPFromWireParts(predName, args)
+}
+
+func pReader(data *[]byte, i *int) (interface{}, error) {
+	nameObj, err := readUnqualified(data, i, stringType, false)
+	if err != nil {
+		return nil, err
+	}
+	predName := nameObj.(string)
+	if err := ensureRemainingBytes(data, i, 4, "P arg count"); err != nil {
+		return nil, err
+	}
+	length := int(readIntSafe(data, i))
+	if length < 0 {
+		return nil, fmt.Errorf("invalid negative P argument count: %d", length)
+	}
+	if length > 0 {
+		if err := ensureRemainingBytes(data, i, length*2, "P arguments"); err != nil {
+			return nil, err
+		}
+	}
+	args := make([]interface{}, length)
+	for j := 0; j < length; j++ {
+		val, err := readFullyQualifiedNullable(data, i, true)
+		if err != nil {
+			return nil, err
+		}
+		args[j] = val
+	}
+	if (predName == "and" || predName == "or") && length >= 2 {
+		if firstPred, ok := args[0].(Predicate); ok {
+			acc := firstPred
+			for _, nxt := range args[1:] {
+				if predName == "and" {
+					acc = acc.And(nxt)
+				} else {
+					acc = acc.Or(nxt)
+				}
+			}
+			return acc, nil
+		}
+		acc := &p{operator: predName, values: []interface{}{args[0], args[1]}}
+		for _, nxt := range args[2:] {
+			acc = &p{operator: predName, values: []interface{}{acc, nxt}}
+		}
+		return acc, nil
+	}
+	return &p{operator: predName, values: args}, nil
+}
+
+func textPReader(data *[]byte, i *int) (interface{}, error) {
+	res, err := pReader(data, i)
+	if err != nil {
+		return nil, err
+	}
+	if pp, ok := res.(*p); ok {
+		tp := textP(*pp)
+		return &tp, nil
+	}
+	return res, nil
 }
 
 func lifetimeWriter(value interface{}, buffer *bytes.Buffer, _ *graphBinaryTypeSerializer) ([]byte, error) {

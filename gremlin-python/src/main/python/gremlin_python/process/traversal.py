@@ -624,7 +624,69 @@ Temporal = Enum(
 
 _MIN_MILLIS = -9223372036854775808
 _MAX_MILLIS = 9223372036854775807
+_MIN_PYTHON_DATE_MS = -62135596800000
+_MAX_PYTHON_DATE_MS = 253402300799999
 _EPOCH_UTC = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+_EPOCH_NAIVE_UTC = datetime.datetime(1970, 1, 1)
+
+
+class _SentinelDateTime(datetime.datetime):
+    """Represents a 64-bit epoch-millisecond Java Date outside Python's [0001-01-01, 9999-12-31] range."""
+    __slots__ = ('_raw_millis',)
+
+    def __new__(cls, base_dt, raw_millis):
+        inst = super(_SentinelDateTime, cls).__new__(
+            cls,
+            base_dt.year, base_dt.month, base_dt.day,
+            base_dt.hour, base_dt.minute, base_dt.second,
+            base_dt.microsecond,
+        )
+        inst._raw_millis = int(raw_millis)
+        return inst
+
+    @property
+    def epoch_millis(self):
+        return self._raw_millis
+
+    def __eq__(self, other):
+        if isinstance(other, _SentinelDateTime):
+            return self._raw_millis == other._raw_millis
+        return False
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    def __hash__(self):
+        return hash(('_SentinelDateTime', self._raw_millis))
+
+    def __lt__(self, other):
+        if isinstance(other, datetime.datetime):
+            return self._raw_millis < _datetime_to_epoch_millis(other)
+        return NotImplemented
+
+    def __le__(self, other):
+        if isinstance(other, datetime.datetime):
+            return self._raw_millis <= _datetime_to_epoch_millis(other)
+        return NotImplemented
+
+    def __gt__(self, other):
+        if isinstance(other, datetime.datetime):
+            return self._raw_millis > _datetime_to_epoch_millis(other)
+        return NotImplemented
+
+    def __ge__(self, other):
+        if isinstance(other, datetime.datetime):
+            return self._raw_millis >= _datetime_to_epoch_millis(other)
+        return NotImplemented
+
+
+def _epoch_millis_to_datetime(ms):
+    ms = int(ms)
+    if ms < _MIN_PYTHON_DATE_MS:
+        return _SentinelDateTime(datetime.datetime.min, ms)
+    if ms > _MAX_PYTHON_DATE_MS:
+        return _SentinelDateTime(datetime.datetime.max, ms)
+    return _EPOCH_NAIVE_UTC + datetime.timedelta(milliseconds=ms)
 
 
 def _assert_int64_millis(ms):
@@ -638,6 +700,9 @@ def _is_ascii_digits(s):
 
 
 def _datetime_to_epoch_millis(dt):
+    raw_ms = getattr(dt, '_raw_millis', None)
+    if raw_ms is not None:
+        return _assert_int64_millis(int(raw_ms))
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
     else:
@@ -780,11 +845,13 @@ class Lifetime(object):
     def from_temporal_intervals(cls, text):
         if text is None or text == "":
             return cls.empty()
+        if not isinstance(text, str):
+            raise TypeError("temporalIntervals must be a str, got %s" % type(text).__name__)
         ivs = []
-        for part in text.split(','):
-            part = part.strip()
+        for raw in text.split(','):
+            part = raw.strip()
             if not part:
-                continue
+                raise ValueError("Invalid empty temporalIntervals component in %r" % (text,))
             bounds = part.split(':')
             if len(bounds) != 2:
                 raise ValueError("Invalid temporalIntervals component '%s'" % part)
@@ -1042,7 +1109,7 @@ class TemporalP(P):
             if pred_name in ("not", "notAny"):
                 tp = tp.negate()
             return tp
-        if pred_name in ("generalized", "anyGeneralized", "notGeneralized", "notAnyGeneralized"):
+        if pred_name in ("generalized", "allGeneralized", "anyGeneralized", "notGeneralized", "notAnyGeneralized"):
             if len(args) == 2 and isinstance(args[1], GeneralizedRelation):
                 tp = TemporalP(Temporal.generalized, args[0], generalized_relation=args[1])
             elif len(args) == 2 and isinstance(args[1], GeneralizedIntervalRelation):
@@ -1224,6 +1291,8 @@ class TemporalShortestPath(object):
 
     edge_traversal = "gremlin.temporalShortestPathVertexProgram.edgeTraversal"
 
+    edges = "~tinkerpop.shortestPath.edges"
+
     maxDistance = "gremlin.temporalShortestPathVertexProgram.maxDistance"
 
     max_distance = "gremlin.temporalShortestPathVertexProgram.maxDistance"
@@ -1236,6 +1305,14 @@ class TemporalShortestPath(object):
 class TemporalOptions(object):
 
     quantifier = "~tinkerpop.temporal.quantifier"
+
+    any = "ANY"
+
+    all = "ALL"
+
+    ANY = "ANY"
+
+    ALL = "ALL"
 
 
 '''

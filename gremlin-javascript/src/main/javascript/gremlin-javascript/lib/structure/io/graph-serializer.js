@@ -26,6 +26,35 @@ const { Buffer } = require('buffer');
 const typeSerializers = require('./type-serializers');
 const Bytecode = require('../../process/bytecode');
 
+function stringifyGraphSON(obj) {
+  const json = JSON.stringify(obj);
+  if (
+    typeof JSON.rawJSON === 'function' ||
+    !json ||
+    (!json.includes('"g:Int64"') && !json.includes('"g:Date"'))
+  ) {
+    return json;
+  }
+  return json
+    .replace(/\{\s*"@type"\s*:\s*"g:(Int64|Date)"\s*,\s*"@value"\s*:\s*"(-?\d+)"\s*\}/g, '{"@type":"g:$1","@value":$2}')
+    .replace(/\{\s*"@value"\s*:\s*"(-?\d+)"\s*,\s*"@type"\s*:\s*"g:(Int64|Date)"\s*\}/g, '{"@value":$1,"@type":"g:$2"}');
+}
+
+function quoteUnsafeGraphSONNumbers(json, includeInt64) {
+  if (!json) {
+    return json;
+  }
+  const hasDate = json.includes('g:Date');
+  const hasInt64 = includeInt64 && json.includes('g:Int64');
+  if (!hasDate && !hasInt64) {
+    return json;
+  }
+  const typePattern = hasDate && hasInt64 ? '(?:Int64|Date)' : hasDate ? 'Date' : 'Int64';
+  const fwd = new RegExp(`(\\{\\s*"@type"\\s*:\\s*"g:${typePattern}"\\s*,\\s*"@value"\\s*:\\s*)(-?\\d{16,})(\\s*\\})`, 'g');
+  const rev = new RegExp(`(\\{\\s*"@value"\\s*:\\s*)(-?\\d{16,})(\\s*,\\s*"@type"\\s*:\\s*"g:${typePattern}"\\s*\\})`, 'g');
+  return json.replace(fwd, '$1"$2"$3').replace(rev, '$1"$2"$3');
+}
+
 /**
  * GraphSON2 writer.
  */
@@ -97,7 +126,7 @@ class GraphSON2Writer {
    * @returns {String}
    */
   write(obj) {
-    return JSON.stringify(this.adaptObject(obj));
+    return stringifyGraphSON(this.adaptObject(obj));
   }
 
   writeRequest({ requestId, op, processor, args }) {
@@ -112,7 +141,7 @@ class GraphSON2Writer {
       req.args['gremlin'] = this.adaptObject(req.args['gremlin']);
     }
 
-    return Buffer.from(JSON.stringify(req));
+    return Buffer.from(stringifyGraphSON(req));
   }
 
   /**
@@ -223,7 +252,8 @@ class GraphSON2Reader {
   }
 
   readResponse(buffer) {
-    return this.read(JSON.parse(buffer.toString()));
+    const rawJson = buffer.toString();
+    return this.read(JSON.parse(quoteUnsafeGraphSONNumbers(rawJson, Boolean(this._options.deserializeLongAsBigInt))));
   }
 
   _deserializeObject(obj) {

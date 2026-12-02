@@ -51,8 +51,8 @@ namespace Gremlin.Net.Structure.IO.GraphSON
             var pred = graphsonObject.GetProperty("predicate").GetString() ??
                        throw new IOException("Read null predicate in g:TemporalP");
             object? val = reader.ToObject(graphsonObject.GetProperty("value"));
-            if ((pred == "any" || pred == "not" || pred == "notAny" || pred == "generalized"
-                 || pred == "anyGeneralized" || pred == "notGeneralized" || pred == "notAnyGeneralized")
+            if ((pred == "any" || pred == "all" || pred == "not" || pred == "notAny" || pred == "generalized"
+                 || pred == "allGeneralized" || pred == "anyGeneralized" || pred == "notGeneralized" || pred == "notAnyGeneralized")
                 && val is IEnumerable enumerable && !(val is string))
             {
                 var list = new List<object?>();

@@ -47,6 +47,25 @@ final class TemporalIndexCore<K> {
     private IntervalTree<K> tree = new IntervalTree<>();
     private final Map<K, Set<Lifetime>> indexedLifetimes = new HashMap<>();
     private final Set<K> unboundedElements = new HashSet<>();
+    private final Set<K> invalidElements = new HashSet<>();
+
+    /**
+     * Evicts any previously indexed intervals for {@code entry} and marks {@code entry} as having invalid temporal
+     * properties so subsequent temporal queries evaluate {@code entry} and surface the same validation error as an
+     * unindexed scan (unless a subsequent property update restores a valid lifetime).
+     */
+    void markInvalid(final K entry) {
+        lock.writeLock().lock();
+        try {
+            final Set<Lifetime> oldLifetimes = indexedLifetimes.remove(entry);
+            if (oldLifetimes != null) {
+                removeLifetimesFromStructures(entry, oldLifetimes);
+            }
+            invalidElements.add(entry);
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
 
     /**
      * Atomically replaces {@code entry}'s indexed lifetime with {@code newLifetime} (or removes it when
@@ -65,6 +84,7 @@ final class TemporalIndexCore<K> {
         final Set<Lifetime> normalized = normalizeLifetimes(newLifetimes);
         lock.writeLock().lock();
         try {
+            invalidElements.remove(entry);
             final Set<Lifetime> oldLifetimes = indexedLifetimes.get(entry);
             if (normalized.isEmpty()) {
                 if (oldLifetimes == null) {
@@ -151,35 +171,40 @@ final class TemporalIndexCore<K> {
 
         lock.readLock().lock();
         try {
-            if (indexedLifetimes.isEmpty()) {
+            if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
                 return Collections.emptySet();
             }
             final Set<K> candidates = new HashSet<>();
-            switch (temporalOp) {
-                case precedes:
-                    candidates.addAll(tree.searchEndingBefore(maxQueryStart));
-                    break;
-                case meets:
-                    for (int i = 0; i < count; i++) {
-                        candidates.addAll(tree.searchByEndTime(queryLifetime.getStartMillis(i)));
-                    }
-                    break;
-                case succeeds:
-                    candidates.addAll(tree.searchStartingAfter(minQueryEnd));
-                    break;
-                case metBy:
-                    for (int i = 0; i < count; i++) {
-                        candidates.addAll(tree.searchByStartTime(queryLifetime.getEndMillis(i)));
-                    }
-                    break;
-                default:
-                    for (int i = 0; i < count; i++) {
-                        candidates.addAll(tree.searchOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
-                    }
-                    break;
+            if (!indexedLifetimes.isEmpty()) {
+                switch (temporalOp) {
+                    case precedes:
+                        candidates.addAll(tree.searchEndingBefore(maxQueryStart));
+                        break;
+                    case meets:
+                        for (int i = 0; i < count; i++) {
+                            candidates.addAll(tree.searchByEndTime(queryLifetime.getStartMillis(i)));
+                        }
+                        break;
+                    case succeeds:
+                        candidates.addAll(tree.searchStartingAfter(minQueryEnd));
+                        break;
+                    case metBy:
+                        for (int i = 0; i < count; i++) {
+                            candidates.addAll(tree.searchByStartTime(queryLifetime.getEndMillis(i)));
+                        }
+                        break;
+                    default:
+                        for (int i = 0; i < count; i++) {
+                            candidates.addAll(tree.searchOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
+                        }
+                        break;
+                }
+                if (!unboundedElements.isEmpty() && TemporalIndex.canMatchUnbounded(temporalOp, queryLifetime)) {
+                    candidates.addAll(unboundedElements);
+                }
             }
-            if (!unboundedElements.isEmpty() && TemporalIndex.canMatchUnbounded(temporalOp, queryLifetime)) {
-                candidates.addAll(unboundedElements);
+            if (!invalidElements.isEmpty()) {
+                candidates.addAll(invalidElements);
             }
             return candidates;
         } finally {
@@ -193,6 +218,7 @@ final class TemporalIndexCore<K> {
             tree = new IntervalTree<>();
             indexedLifetimes.clear();
             unboundedElements.clear();
+            invalidElements.clear();
         } finally {
             lock.writeLock().unlock();
         }

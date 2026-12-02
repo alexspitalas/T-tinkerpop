@@ -18,6 +18,8 @@
  */
 package org.apache.tinkerpop.gremlin.tinkergraph.structure;
 
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -87,6 +89,9 @@ public class IntervalTree<T> {
      * under half-open semantics. If queryStart == queryEnd, it evaluates point containment.
      */
     public Set<T> searchOverlaps(long queryStart, long queryEnd) {
+        if (queryStart > queryEnd) {
+            throw new IllegalArgumentException("Interval queryStart cannot be greater than queryEnd: " + queryStart + " > " + queryEnd);
+        }
         final Set<T> result = new HashSet<>();
         lock.readLock().lock();
         try {
@@ -331,7 +336,14 @@ public class IntervalTree<T> {
         return rebalance(node);
     }
 
+    private static boolean isUnboundedRange(long start, long end) {
+        return start <= Lifetime.MIN_MILLIS && end >= Lifetime.MAX_MILLIS;
+    }
+
     private static boolean overlaps(long nodeStart, long nodeEnd, long queryStart, long queryEnd) {
+        if (isUnboundedRange(nodeStart, nodeEnd) || isUnboundedRange(queryStart, queryEnd)) {
+            return true;
+        }
         if (queryStart == queryEnd) {
             // Point query
             if (nodeStart == nodeEnd) return nodeStart == queryStart;
@@ -362,10 +374,10 @@ public class IntervalTree<T> {
 
         // The right subtree only holds intervals starting at or after node.start.
         // For an interval query (start < end), an overlap requires interval.start < end,
-        // so we only recurse if end > node.start.
+        // so we only recurse if end > node.start (unless the query itself is UNBOUNDED, which includes Long.MAX_VALUE).
         // For a point query (start == end), an overlap requires interval.start <= end,
         // so we only recurse if end >= node.start.
-        boolean canRightOverlap = (start == end) ? (end >= node.start) : (end > node.start);
+        boolean canRightOverlap = (start == end || isUnboundedRange(start, end)) ? (end >= node.start) : (end > node.start);
         if (canRightOverlap) {
             searchOverlaps(node.right, start, end, result);
         }

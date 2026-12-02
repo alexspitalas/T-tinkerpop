@@ -601,9 +601,45 @@ public class TemporalPageRankVertexProgram implements VertexProgram<Triplet<Obje
         return false;
     }
 
+    private Lifetime resolveHaltedTraverserWindow(final Vertex vertex) {
+        if (!this.scopedByHaltedTraversers) {
+            return null;
+        }
+        final VertexProperty<TraverserSet<Object>> prop = vertex.property(TraversalVertexProgram.HALTED_TRAVERSERS);
+        if (!prop.isPresent() || prop.value() == null || prop.value().isEmpty()) {
+            return null;
+        }
+        Lifetime unionScope = null;
+        for (final Traverser.Admin<Object> traverser : prop.value()) {
+            final Object obj = traverser.get();
+            final Lifetime scope;
+            if (obj instanceof org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertex) {
+                scope = ((org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertex) obj).getLifetime();
+            } else if (obj instanceof org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex) {
+                scope = ((org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex) obj).getTemporalScope();
+            } else if (obj instanceof org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertex) {
+                scope = ((org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertex) obj).getTemporalScope();
+            } else {
+                scope = null;
+            }
+            if (scope == null) {
+                return null;
+            }
+            unionScope = (unionScope == null) ? scope : unionScope.union(scope);
+        }
+        return unionScope;
+    }
+
     private Lifetime resolveVertexEffectiveLifetime(final Vertex vertex) {
-        final Lifetime propLifetime = Lifetime.getLifetimeFromProperties(vertex);
-        return this.activeWindow == null ? propLifetime : propLifetime.intersection(this.activeWindow);
+        Lifetime effective = Lifetime.getLifetimeFromProperties(vertex);
+        if (this.activeWindow != null) {
+            effective = effective.intersection(this.activeWindow);
+        }
+        final Lifetime haltedWindow = resolveHaltedTraverserWindow(vertex);
+        if (haltedWindow != null) {
+            effective = effective.intersection(haltedWindow);
+        }
+        return effective;
     }
 
     private long epochOf(final long startMs) {

@@ -42,6 +42,7 @@ import java.util.function.BiPredicate;
 public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> implements TemporalIndex<T> {
 
     private final Map<String, TemporalIndexCore<T>> temporalStores = new ConcurrentHashMap<>();
+    private final Object customStoreLock = new Object();
 
     public TemporalTinkerIndex(final TinkerGraph graph, final Class<T> indexClass) {
         super(graph, indexClass);
@@ -67,8 +68,13 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
     private void syncElementLifetimeInternal(final T element) {
         if (element instanceof TinkerElement && ((TinkerElement) element).removed) {
             updateStore(Lifetime.TEMPORAL_INTERVALS, null, element);
+            return;
+        }
+        final Lifetime resolved = TemporalIndex.resolveElementLifetimeForIndex(element);
+        if (resolved == null && TemporalIndex.hasInvalidElementLifetime(element)) {
+            temporalStores.computeIfAbsent(Lifetime.TEMPORAL_INTERVALS, k -> new TemporalIndexCore<>()).markInvalid(element);
         } else {
-            updateStore(Lifetime.TEMPORAL_INTERVALS, TemporalIndex.resolveElementLifetimeForIndex(element), element);
+            updateStore(Lifetime.TEMPORAL_INTERVALS, resolved, element);
         }
     }
 
@@ -115,8 +121,12 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
             }
             if (Lifetime.TEMPORAL_INTERVALS.equals(key)) {
                 syncElementLifetimeInternal(element);
-            } else {
-                syncCustomKeyLifetimes(key, element);
+            } else if (temporalStores.containsKey(key)) {
+                synchronized (customStoreLock) {
+                    if (temporalStores.containsKey(key)) {
+                        syncCustomKeyLifetimes(key, element);
+                    }
+                }
             }
         }
 
@@ -137,8 +147,12 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
 
         if (Lifetime.TEMPORAL_INTERVALS.equals(key)) {
             syncElementLifetime(element);
-        } else {
-            syncCustomKeyLifetimes(key, element);
+        } else if (temporalStores.containsKey(key)) {
+            synchronized (customStoreLock) {
+                if (temporalStores.containsKey(key)) {
+                    syncCustomKeyLifetimes(key, element);
+                }
+            }
         }
     }
 
@@ -148,9 +162,12 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
         if (TemporalIndex.isTemporalPropertyKey(key) && this.indexedKeys.contains(Lifetime.TEMPORAL_INTERVALS)) {
             syncElementLifetime(element);
         }
-        if (!Lifetime.TEMPORAL_INTERVALS.equals(key)
-                && (TemporalIndex.toLifetime(key, value) != null || temporalStores.containsKey(key))) {
-            syncCustomKeyLifetimes(key, element);
+        if (!Lifetime.TEMPORAL_INTERVALS.equals(key) && temporalStores.containsKey(key)) {
+            synchronized (customStoreLock) {
+                if (temporalStores.containsKey(key)) {
+                    syncCustomKeyLifetimes(key, element);
+                }
+            }
         }
     }
 
@@ -164,11 +181,13 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
 
     @Override
     public void dropKeyIndex(final String key) {
-        this.indexedKeys.remove(key);
-        super.dropKeyIndex(key);
-        final TemporalIndexCore<T> removed = temporalStores.remove(key);
-        if (removed != null) {
-            removed.clear();
+        synchronized (customStoreLock) {
+            this.indexedKeys.remove(key);
+            super.dropKeyIndex(key);
+            final TemporalIndexCore<T> removed = temporalStores.remove(key);
+            if (removed != null) {
+                removed.clear();
+            }
         }
     }
 
@@ -177,7 +196,10 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
         if (!(predicate instanceof Temporal)) {
             return super.get(key, value);
         }
-        final TemporalIndexCore<T> store = temporalStores.get(key);
+        TemporalIndexCore<T> store = temporalStores.get(key);
+        if (store == null && !Lifetime.TEMPORAL_INTERVALS.equals(key) && this.indexedKeys.contains(key)) {
+            store = ensureCustomTemporalStore(key);
+        }
         if (store == null) {
             return Collections.emptyList();
         }
@@ -186,6 +208,38 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
             return Collections.emptyList();
         }
         return new ArrayList<>(store.query((Temporal) predicate, queryLifetime));
+    }
+
+    @SuppressWarnings("unchecked")
+    private TemporalIndexCore<T> ensureCustomTemporalStore(final String key) {
+        synchronized (customStoreLock) {
+            TemporalIndexCore<T> existing = temporalStores.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            if (!this.indexedKeys.contains(key)) {
+                return null;
+            }
+            final TemporalIndexCore<T> built = new TemporalIndexCore<>();
+            final Collection<?> elements = Vertex.class.isAssignableFrom(this.indexClass)
+                    ? ((TinkerGraph) this.graph).vertices.values()
+                    : ((TinkerGraph) this.graph).edges.values();
+            for (final Object obj : elements) {
+                final T element = (T) obj;
+                if (element == null || !this.indexClass.isAssignableFrom(element.getClass())) {
+                    continue;
+                }
+                if (element instanceof TinkerElement && ((TinkerElement) element).removed) {
+                    continue;
+                }
+                final List<Lifetime> lifetimes = TemporalIndex.collectCustomLifetimes(element, key);
+                if (!lifetimes.isEmpty()) {
+                    built.updateAll(element, lifetimes);
+                }
+            }
+            temporalStores.put(key, built);
+            return built;
+        }
     }
 
     private void updateStore(final String key, final Lifetime newLifetime, final T element) {

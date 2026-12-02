@@ -303,7 +303,8 @@ namespace Gremlin.Net.Process.Traversal
             foreach (var raw in parts)
             {
                 var part = raw.Trim();
-                if (part.Length == 0) continue;
+                if (part.Length == 0)
+                    throw new ArgumentException($"Invalid empty temporalIntervals component in '{text}'");
                 var bounds = part.Split(':');
                 if (bounds.Length != 2) throw new ArgumentException($"Invalid temporalIntervals component '{part}'");
                 ivs.Add(new Interval(
@@ -587,7 +588,7 @@ namespace Gremlin.Net.Process.Traversal
                 if (predName == "not" || predName == "notAny") tp = tp.Negate();
                 return tp;
             }
-            if (predName == "generalized" || predName == "anyGeneralized"
+            if (predName == "generalized" || predName == "allGeneralized" || predName == "anyGeneralized"
                 || predName == "notGeneralized" || predName == "notAnyGeneralized")
             {
                 TemporalP tp;
@@ -729,6 +730,7 @@ namespace Gremlin.Net.Process.Traversal
         public const string InitialTime = "gremlin.temporalShortestPathVertexProgram.initialTime";
         public const string TargetVertexFilter = "gremlin.temporalShortestPathVertexProgram.targetVertexFilter";
         public const string EdgeTraversal = "gremlin.temporalShortestPathVertexProgram.edgeTraversal";
+        public const string Edges = "~tinkerpop.shortestPath.edges";
         public const string MaxDistance = "gremlin.temporalShortestPathVertexProgram.maxDistance";
         public const string IncludeEdges = "gremlin.temporalShortestPathVertexProgram.includeEdges";
     }

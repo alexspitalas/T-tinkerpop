@@ -56,12 +56,19 @@ namespace Gremlin.Net.Structure.IO.GraphBinary.Types
             await stream.WriteLongAsync(value.ToUnixTimeMilliseconds(), cancellationToken).ConfigureAwait(false);
         }
 
+        private const long MinDateTimeOffsetMillis = -62135596800000L;
+        private const long MaxDateTimeOffsetMillis = 253402300799999L;
+
         /// <inheritdoc />
         protected override async Task<DateTimeOffset> ReadValueAsync(Stream stream, GraphBinaryReader reader,
             CancellationToken cancellationToken = default)
         {
-            return DateTimeOffset.FromUnixTimeMilliseconds(await stream.ReadLongAsync(cancellationToken)
-                .ConfigureAwait(false));
+            var ms = await stream.ReadLongAsync(cancellationToken).ConfigureAwait(false);
+            if (ms < MinDateTimeOffsetMillis)
+                return DateTimeOffset.MinValue;
+            if (ms > MaxDateTimeOffsetMillis)
+                return DateTimeOffset.MaxValue;
+            return DateTimeOffset.FromUnixTimeMilliseconds(ms);
         }
     }
 }
