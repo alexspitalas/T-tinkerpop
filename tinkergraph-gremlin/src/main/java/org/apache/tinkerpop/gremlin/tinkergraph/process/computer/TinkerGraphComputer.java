@@ -243,11 +243,26 @@ public final class TinkerGraphComputer implements GraphComputer {
                 // determine the resultant graph based on the result graph/persist state
                 final Graph resultGraph = view.processResultGraphPersist(this.resultGraph, this.persist);
                 TinkerHelper.dropGraphComputerView(this.graph); // drop the view from the original source graph
+                if (this.graph.features().graph().supportsTransactions() && this.graph.tx().isOpen()) {
+                    if (ResultGraph.ORIGINAL == this.resultGraph && Persist.NOTHING != this.persist) {
+                        this.graph.tx().commit();
+                    } else {
+                        this.graph.tx().rollback();
+                    }
+                }
                 return new DefaultComputerResult(resultGraph, this.memory.asImmutable());
             } catch (InterruptedException ie) {
+                TinkerHelper.dropGraphComputerView(this.graph);
+                if (this.graph.features().graph().supportsTransactions() && this.graph.tx().isOpen()) {
+                    this.graph.tx().rollback();
+                }
                 workers.closeNow();
                 throw new TraversalInterruptedException();
             } catch (Exception ex) {
+                TinkerHelper.dropGraphComputerView(this.graph);
+                if (this.graph.features().graph().supportsTransactions() && this.graph.tx().isOpen()) {
+                    this.graph.tx().rollback();
+                }
                 workers.closeNow();
                 throw new RuntimeException(ex);
             } finally {

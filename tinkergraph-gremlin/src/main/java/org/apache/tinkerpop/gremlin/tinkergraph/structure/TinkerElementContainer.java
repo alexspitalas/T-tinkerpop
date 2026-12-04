@@ -18,6 +18,8 @@
  */
 package org.apache.tinkerpop.gremlin.tinkergraph.structure;
 
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -27,10 +29,13 @@ import java.util.concurrent.locks.ReentrantLock;
  * @param <T> type of element to store.
  */
 final class TinkerElementContainer<T extends TinkerElement> {
+    private static final long UNOBSERVED = Long.MIN_VALUE;
+    private static final long ABSENT_OR_DELETED = Long.MIN_VALUE + 1;
+
     /**
      * Committed value of element.
      */
-    private T element;
+    private volatile T element;
     /**
      * Id of element. Used if element is removed or set to {@code null}.
      */
@@ -38,7 +43,7 @@ final class TinkerElementContainer<T extends TinkerElement> {
     /**
      * Used to separate deleted elements from {@code null} ones.
      */
-    private boolean isDeleted = false;
+    private volatile boolean isDeleted = false;
     /**
      * Value of elements updated in current transaction.
      */
@@ -59,6 +64,11 @@ final class TinkerElementContainer<T extends TinkerElement> {
     private final ThreadLocal<Boolean> isReadInTx = ThreadLocal.withInitial(() -> false);
 
     /**
+     * Committed version (or {@link #ABSENT_OR_DELETED}) first observed by the current transaction.
+     */
+    private final ThreadLocal<Long> observedVersion = ThreadLocal.withInitial(() -> UNOBSERVED);
+
+    /**
      * Count of usages of container in different transactions.
      * Needed to understand whether this element is used in other transactions or it can be deleted during rollback.
      */
@@ -68,6 +78,27 @@ final class TinkerElementContainer<T extends TinkerElement> {
      * Used to protect container from simultaneous modification in different transactions.
      */
     private final ReentrantLock lock = new ReentrantLock();
+
+    /**
+     * Monotonic graph-level commit sequence number of the last commit that updated this container.
+     */
+    private volatile long lastCommitSeq = 0L;
+
+    /**
+     * Monotonic graph-level commit sequence number when the current live element in this container was created.
+     */
+    private volatile long createdCommitSeq = 0L;
+
+    /**
+     * Monotonic graph-level commit sequence number of the last commit that created, deleted, or modified temporal
+     * lifetime state on this container.
+     */
+    private volatile long lastTemporalCommitSeq = 0L;
+
+    /**
+     * Previous committed effective lifetime prior to the last temporal modification/deletion on this container.
+     */
+    private volatile Lifetime prevTemporalLifetime = null;
 
     /**
      * Constructor only requires the element id to be stored.
@@ -87,12 +118,26 @@ final class TinkerElementContainer<T extends TinkerElement> {
         return element;
     }
 
+    private long currentCommittedState() {
+        final T current = element;
+        return (isDeleted || current == null) ? ABSENT_OR_DELETED : current.version();
+    }
+
+    private void recordBaselineIfUnobserved() {
+        if (observedVersion.get() == UNOBSERVED) {
+            observedVersion.set(currentCommittedState());
+        }
+    }
+
     public T getWithClone(final TinkerTransaction tx) {
         if (isDeletedInTx.get()) return null;
         if (transactionUpdatedValue.get() != null) return transactionUpdatedValue.get();
-        if (isDeleted || null == element) return null;
+        final T current = element;
+        if (isDeleted || null == current) return null;
+        if (tx != null && createdCommitSeq > tx.getStartSequence()) return null;
 
-        final T cloned = (T) element.clone();
+        recordBaselineIfUnobserved();
+        final T cloned = (T) current.clone();
         transactionUpdatedValue.set(cloned);
 
         if (!isReadInTx.get()) {
@@ -141,10 +186,27 @@ final class TinkerElementContainer<T extends TinkerElement> {
      * Mark element as deleted in the current transaction.
      */
     public void markDeleted(final TinkerTransaction tx) {
+        recordBaselineIfUnobserved();
         if (!isDeletedInTx.get()) {
             usesInTransactions.incrementAndGet();
             isDeletedInTx.set(true);
             tx.markChanged(this);
+        }
+    }
+
+    /**
+     * Atomically reserves this container for a draft write in the current transaction so concurrent container
+     * eviction cannot remove it before {@link #setDraft(TinkerElement, TinkerTransaction)} completes.
+     */
+    void reserveForAdd() {
+        recordBaselineIfUnobserved();
+        if (isDeletedInTx.get()) {
+            isDeletedInTx.set(false);
+            usesInTransactions.decrementAndGet();
+        }
+        if (!isModifiedInTx.get()) {
+            usesInTransactions.incrementAndGet();
+            isModifiedInTx.set(true);
         }
     }
 
@@ -155,7 +217,7 @@ final class TinkerElementContainer<T extends TinkerElement> {
      * @param tx current transaction
      */
     public void touch(final T transactionElement, final TinkerTransaction tx) {
-        if (transactionUpdatedValue.get() == transactionElement && isModifiedInTx.get()) return;
+        if (transactionUpdatedValue.get() == transactionElement && isModifiedInTx.get() && !isDeletedInTx.get()) return;
 
         setDraft(transactionElement, tx);
     }
@@ -167,10 +229,7 @@ final class TinkerElementContainer<T extends TinkerElement> {
      */
     public void setDraft(final T transactionElement, final TinkerTransaction tx) {
         elementId = transactionElement.id();
-        if (!isModifiedInTx.get()) {
-            usesInTransactions.incrementAndGet();
-            isModifiedInTx.set(true);
-        }
+        reserveForAdd();
         transactionUpdatedValue.set(transactionElement);
         tx.markChanged(this);
     }
@@ -179,10 +238,11 @@ final class TinkerElementContainer<T extends TinkerElement> {
      * Used to understand if elements was changed by other transaction.
      */
     public boolean updatedOutsideTransaction() {
-        // todo: do we need to check version on delete?
-        final T updatedValue = transactionUpdatedValue.get();
-        return isDeleted ||
-                element != null && updatedValue != null && updatedValue.version() != element.version();
+        final long observed = observedVersion.get();
+        if (observed == UNOBSERVED) {
+            return false;
+        }
+        return currentCommittedState() != observed;
     }
 
     /**
@@ -200,6 +260,7 @@ final class TinkerElementContainer<T extends TinkerElement> {
         } else {
             element = transactionUpdatedValue.get();
             element.currentVersion = txVersion;
+            isDeleted = false;
         }
         reset();
     }
@@ -237,9 +298,10 @@ final class TinkerElementContainer<T extends TinkerElement> {
      */
     public void reset() {
         transactionUpdatedValue.remove();
-        isDeletedInTx.set(false);
-        isModifiedInTx.set(false);
-        isReadInTx.set(false);
+        isDeletedInTx.remove();
+        isModifiedInTx.remove();
+        isReadInTx.remove();
+        observedVersion.remove();
     }
 
     /**
@@ -256,5 +318,41 @@ final class TinkerElementContainer<T extends TinkerElement> {
     public void releaseLock() {
         if (lock.isHeldByCurrentThread())
             lock.unlock();
+    }
+
+    public long getLastCommitSeq() {
+        return lastCommitSeq;
+    }
+
+    public void setLastCommitSeq(final long lastCommitSeq) {
+        this.lastCommitSeq = lastCommitSeq;
+    }
+
+    public long getCreatedCommitSeq() {
+        return createdCommitSeq;
+    }
+
+    public void setCreatedCommitSeq(final long createdCommitSeq) {
+        this.createdCommitSeq = createdCommitSeq;
+    }
+
+    public long getLastTemporalCommitSeq() {
+        return lastTemporalCommitSeq;
+    }
+
+    public void setLastTemporalCommitSeq(final long lastTemporalCommitSeq) {
+        this.lastTemporalCommitSeq = lastTemporalCommitSeq;
+    }
+
+    public Lifetime getPrevTemporalLifetime() {
+        return prevTemporalLifetime;
+    }
+
+    public void setPrevTemporalLifetime(final Lifetime prevTemporalLifetime) {
+        this.prevTemporalLifetime = prevTemporalLifetime;
+    }
+
+    public boolean isReadInCurrentTx() {
+        return isReadInTx.get();
     }
 }

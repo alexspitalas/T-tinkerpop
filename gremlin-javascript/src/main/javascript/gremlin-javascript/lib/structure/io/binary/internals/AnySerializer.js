@@ -33,11 +33,17 @@ module.exports = class AnySerializer {
       ioc.unspecifiedNullSerializer,
 
       ioc.numberSerializationStrategy,
+      ioc.longSerializer,
 
       ioc.booleanSerializer,
       ioc.dateSerializer,
       ioc.bytecodeSerializer,
+      ioc.temporalPSerializer,
       ioc.pSerializer,
+      ioc.lifetimeSerializer,
+      ioc.intervalSerializer,
+      ioc.generalizedRelationSerializer,
+      ioc.generalizedIntervalRelationSerializer,
       ioc.traverserSerializer,
       ioc.enumSerializer,
       ioc.listSerializer,

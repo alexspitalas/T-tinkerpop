@@ -145,34 +145,45 @@ public final class TinkerTransactionGraph extends AbstractTinkerGraph {
 
         this.tx().readWrite();
         final long txNumber = transaction.getTxNumber();
+        final Object finalId = idValue;
+        final boolean[] alreadyExists = {false};
 
-        final TinkerElementContainer<TinkerVertex> newContainer = new TinkerElementContainer<>(idValue);
-        // try to add new container or get existing
-        TinkerElementContainer<TinkerVertex> container = vertices.putIfAbsent(idValue, newContainer);
+        final TinkerElementContainer<TinkerVertex> container = vertices.compute(finalId, (k, existing) -> {
+            if (existing != null) {
+                if (existing.get() != null) {
+                    alreadyExists[0] = true;
+                    return existing;
+                }
+                existing.reserveForAdd();
+                return existing;
+            }
+            final TinkerElementContainer<TinkerVertex> created = new TinkerElementContainer<>(finalId);
+            created.reserveForAdd();
+            return created;
+        });
 
-        // is existing container contains Vertex?
-        if (container != null && container.get() != null)
+        if (alreadyExists[0])
             throw Exceptions.vertexWithIdAlreadyExists(idValue);
 
-        // no existing container, let's use new one
-        if (container == null)
-            container = newContainer;
-
         final TinkerVertex vertex = new TinkerVertex(idValue, label, this, txNumber);
-        ElementHelper.attachProperties(vertex, VertexProperty.Cardinality.list, keyValues);
         container.setDraft(vertex, (TinkerTransaction) tx());
+        ElementHelper.attachProperties(vertex, VertexProperty.Cardinality.list, keyValues);
+        TinkerIndexHelper.autoUpdateLifetimeIndex(vertex);
 
         return vertex;
     }
 
     @Override
     public void removeVertex(final Object vertexId) {
-        if (!vertices.containsKey(vertexId)) return;
+        final Object convertedId = vertexIdManager.convert(vertexId);
+        if (null == convertedId || !vertices.containsKey(convertedId)) return;
 
         // vertex can be deleted in other thread, so need to double-check
-        final TinkerElementContainer<?> container = vertices.get(vertexId);
-        if (null != container)
-            container.markDeleted((TinkerTransaction) tx());
+        final TinkerElementContainer<TinkerVertex> container = vertices.get(convertedId);
+        if (null == container || container.isDeleted() || null == container.get()) return;
+
+        this.tx().readWrite();
+        container.markDeleted((TinkerTransaction) tx());
     }
 
     @Override
@@ -212,22 +223,31 @@ public final class TinkerTransactionGraph extends AbstractTinkerGraph {
 
         this.tx().readWrite();
         final long txNumber = transaction.getTxNumber();
+        final Object finalId = idValue;
+        final boolean[] alreadyExists = {false};
 
-        final TinkerElementContainer<TinkerEdge> newContainer = new TinkerElementContainer<>(idValue);
-        // try to add new container or get existing
-        TinkerElementContainer<TinkerEdge> container = edges.putIfAbsent(idValue, newContainer);
+        final TinkerElementContainer<TinkerEdge> container = edges.compute(finalId, (k, existing) -> {
+            if (existing != null) {
+                if (existing.get() != null) {
+                    alreadyExists[0] = true;
+                    return existing;
+                }
+                existing.reserveForAdd();
+                return existing;
+            }
+            final TinkerElementContainer<TinkerEdge> created = new TinkerElementContainer<>(finalId);
+            created.reserveForAdd();
+            return created;
+        });
 
         // is existing container contains Vertex?
-        if (container != null && container.get() != null)
+        if (alreadyExists[0])
             throw Exceptions.vertexWithIdAlreadyExists(idValue);
 
-        // no existing container, let's use new one
-        if (container == null)
-            container = newContainer;
-
         final TinkerEdge edge = new TinkerEdge(idValue, outVertex, label, inVertex, txNumber);
-        ElementHelper.attachProperties(edge, keyValues);
         container.setDraft(edge, (TinkerTransaction) tx());
+        ElementHelper.attachProperties(edge, keyValues);
+        TinkerIndexHelper.autoUpdateLifetimeIndex(edge);
 
         addOutEdge(outVertex, label, edge);
         addInEdge(inVertex, label, edge);
@@ -237,15 +257,18 @@ public final class TinkerTransactionGraph extends AbstractTinkerGraph {
 
     @Override
     public void removeEdge(final Object edgeId) {
-        if (!edges.containsKey(edgeId)) return;
+        final Object convertedId = edgeIdManager.convert(edgeId);
+        if (null == convertedId || !edges.containsKey(convertedId)) return;
 
-        final TinkerElementContainer<TinkerEdge> container = edges.get(edgeId);
+        final TinkerElementContainer<TinkerEdge> container = edges.get(convertedId);
 
         if (null == container || container.isDeleted()) return;
 
         final TinkerEdge edge = container.get();
 
         if (edge == null) return;
+
+        this.tx().readWrite();
 
         final TinkerVertex outVertex = (TinkerVertex) edge.outVertex();
         touch(outVertex);
@@ -255,13 +278,13 @@ public final class TinkerTransactionGraph extends AbstractTinkerGraph {
         if (null != outVertex && null != outVertex.outEdgesId) {
             final Set<Object> edges = outVertex.outEdgesId.get(edge.label());
             if (null != edges) {
-                edges.removeIf(e -> e == edge.id());
+                edges.removeIf(e -> java.util.Objects.equals(e, edge.id()));
             }
         }
         if (null != inVertex && null != inVertex.inEdgesId) {
             final Set<Object> edges = inVertex.inEdgesId.get(edge.label());
             if (null != edges) {
-                edges.removeIf(e -> e == edge.id());
+                edges.removeIf(e -> java.util.Objects.equals(e, edge.id()));
             }
         }
 

@@ -52,9 +52,18 @@ public abstract class VertexProgramStep extends AbstractStep<ComputerResult, Com
     protected Computer computer = Computer.compute();
 
     protected boolean first = true;
+    protected boolean precededByMidTraversalGraphStep = false;
 
     public VertexProgramStep(final Traversal.Admin traversal) {
         super(traversal);
+    }
+
+    public boolean isPrecededByMidTraversalGraphStep() {
+        return this.precededByMidTraversalGraphStep;
+    }
+
+    public void setPrecededByMidTraversalGraphStep(final boolean precededByMidTraversalGraphStep) {
+        this.precededByMidTraversalGraphStep = precededByMidTraversalGraphStep;
     }
 
     @Override

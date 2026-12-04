@@ -123,9 +123,16 @@ public final class TinkerGraphComputerView {
     }
 
     private Map<String, List<VertexProperty>> getPropertiesMap(final TinkerVertex vertex) {
-        Map<String, List<VertexProperty>> propertiesMap = TinkerHelper.getProperties(vertex);
-        if (retainVertexProperties != null) {
-            propertiesMap.keySet().retainAll(retainVertexProperties);
+        final Map<String, List<VertexProperty>> propertiesMap = TinkerHelper.getProperties(vertex);
+        if (retainVertexProperties != null && !propertiesMap.isEmpty()) {
+            final Map<String, List<VertexProperty>> filtered = new HashMap<>();
+            for (final String key : retainVertexProperties) {
+                final List<VertexProperty> props = propertiesMap.get(key);
+                if (props != null) {
+                    filtered.put(key, props);
+                }
+            }
+            return filtered;
         }
         return propertiesMap;
     }
@@ -143,8 +150,6 @@ public final class TinkerGraphComputerView {
     }
 
     public boolean legalEdge(final Vertex vertex, final Edge edge) {
-        if (!legalVertex(edge.outVertex()) || !legalVertex(edge.inVertex()))
-            return false;
         if (!this.graphFilter.hasEdgeFilter())
             return true;
         final Set<Object> edges = this.legalEdges.get(vertex.id());

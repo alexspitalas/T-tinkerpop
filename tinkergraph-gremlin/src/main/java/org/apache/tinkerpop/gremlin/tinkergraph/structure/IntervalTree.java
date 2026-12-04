@@ -18,6 +18,8 @@
  */
 package org.apache.tinkerpop.gremlin.tinkergraph.structure;
 
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -59,6 +61,9 @@ public class IntervalTree<T> {
      * Inserts an element associated with a temporal interval into the tree.
      */
     public void put(long start, long end, T value) {
+        if (start > end) {
+            throw new IllegalArgumentException("Interval start cannot be greater than end: " + start + " > " + end);
+        }
         lock.writeLock().lock();
         try {
             root = insert(root, start, end, value);
@@ -84,6 +89,9 @@ public class IntervalTree<T> {
      * under half-open semantics. If queryStart == queryEnd, it evaluates point containment.
      */
     public Set<T> searchOverlaps(long queryStart, long queryEnd) {
+        if (queryStart > queryEnd) {
+            throw new IllegalArgumentException("Interval queryStart cannot be greater than queryEnd: " + queryStart + " > " + queryEnd);
+        }
         final Set<T> result = new HashSet<>();
         lock.readLock().lock();
         try {
@@ -328,7 +336,14 @@ public class IntervalTree<T> {
         return rebalance(node);
     }
 
+    private static boolean isUnboundedRange(long start, long end) {
+        return start <= Lifetime.MIN_MILLIS && end >= Lifetime.MAX_MILLIS;
+    }
+
     private static boolean overlaps(long nodeStart, long nodeEnd, long queryStart, long queryEnd) {
+        if (isUnboundedRange(nodeStart, nodeEnd) || isUnboundedRange(queryStart, queryEnd)) {
+            return true;
+        }
         if (queryStart == queryEnd) {
             // Point query
             if (nodeStart == nodeEnd) return nodeStart == queryStart;
@@ -347,11 +362,9 @@ public class IntervalTree<T> {
 
         // Subtree pruning:
         // All intervals in this subtree end at or before node.maxEnd.
-        // For an interval query (start < end), overlap requires start < interval.end <= node.maxEnd,
-        // so if start >= node.maxEnd, no overlap can exist in this subtree.
-        // For a point query (start == end), overlap requires start < interval.end (or start == interval.end for point nodes),
-        // so if start > node.maxEnd, no overlap can exist.
-        if (start > node.maxEnd || (start == node.maxEnd && start < end)) return;
+        // Because the tree may contain instantaneous point intervals [t, t] (which overlap [t, end) when t == start),
+        // we can only prune when start > node.maxEnd.
+        if (start > node.maxEnd) return;
 
         searchOverlaps(node.left, start, end, result);
 
@@ -361,10 +374,10 @@ public class IntervalTree<T> {
 
         // The right subtree only holds intervals starting at or after node.start.
         // For an interval query (start < end), an overlap requires interval.start < end,
-        // so we only recurse if end > node.start.
+        // so we only recurse if end > node.start (unless the query itself is UNBOUNDED, which includes Long.MAX_VALUE).
         // For a point query (start == end), an overlap requires interval.start <= end,
         // so we only recurse if end >= node.start.
-        boolean canRightOverlap = (start == end) ? (end >= node.start) : (end > node.start);
+        boolean canRightOverlap = (start == end || isUnboundedRange(start, end)) ? (end >= node.start) : (end > node.start);
         if (canRightOverlap) {
             searchOverlaps(node.right, start, end, result);
         }

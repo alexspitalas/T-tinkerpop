@@ -156,7 +156,10 @@ public class VertexStep<E extends Element> extends FlatMapStep<Vertex, E> implem
         final VertexStep<E> clone = (VertexStep<E>) super.clone();
         clone.parameters = this.parameters.clone();
         if (this.allenFilterSteps != null) {
-            clone.allenFilterSteps = new ArrayList<>(this.allenFilterSteps);
+            clone.allenFilterSteps = new ArrayList<>(this.allenFilterSteps.size());
+            for (final AllenFilterStep allenStep : this.allenFilterSteps) {
+                clone.allenFilterSteps.add(allenStep.clone());
+            }
         }
         return clone;
     }

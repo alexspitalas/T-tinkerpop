@@ -28,30 +28,30 @@ public final class TinkerIndexHelper {
 
     public static List<TinkerVertex> queryVertexIndex(final AbstractTinkerGraph graph, final String key, final java.util.function.BiPredicate predicate, final Object value) {
         if (graph.vertexIndex == null) return Collections.emptyList();
-        if (graph.vertexIndex instanceof TemporalTinkerIndex) {
-            return ((TemporalTinkerIndex<TinkerVertex>) graph.vertexIndex).getTemporal(key, predicate, value);
+        if (graph.vertexIndex instanceof TemporalIndex) {
+            return ((TemporalIndex<TinkerVertex>) graph.vertexIndex).getTemporal(key, predicate, value);
         }
         return graph.vertexIndex.get(key, value);
     }
 
     public static List<TinkerEdge> queryEdgeIndex(final AbstractTinkerGraph graph, final String key, final java.util.function.BiPredicate predicate, final Object value) {
         if (graph.edgeIndex == null) return Collections.emptyList();
-        if (graph.edgeIndex instanceof TemporalTinkerIndex) {
-            return ((TemporalTinkerIndex<TinkerEdge>) graph.edgeIndex).getTemporal(key, predicate, value);
+        if (graph.edgeIndex instanceof TemporalIndex) {
+            return ((TemporalIndex<TinkerEdge>) graph.edgeIndex).getTemporal(key, predicate, value);
         }
         return graph.edgeIndex.get(key, value);
     }
 
     /**
      * Determines if the index of the given element class can narrow down the candidates of a {@code Temporal}
-     * predicate, which is only the case for a {@link TemporalTinkerIndex} and a predicate it
-     * {@link TemporalTinkerIndex#supports supports}.
+     * predicate, which is only the case for a {@link TemporalIndex} and a predicate it
+     * {@link TemporalIndex#supports supports}.
      */
     public static boolean canQueryTemporally(final AbstractTinkerGraph graph, final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
                                              final java.util.function.BiPredicate<?, ?> predicate) {
         final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass) ?
                 graph.vertexIndex : graph.edgeIndex;
-        return index instanceof TemporalTinkerIndex && TemporalTinkerIndex.supports(predicate);
+        return index instanceof TemporalIndex && TemporalIndex.supports(predicate);
     }
 
     public static void autoUpdateIndex(final TinkerEdge edge, final String key, final Object newValue, final Object oldValue) {
@@ -68,15 +68,15 @@ public final class TinkerIndexHelper {
 
     public static void autoUpdateLifetimeIndex(final TinkerVertex vertex) {
         final AbstractTinkerGraph graph = (AbstractTinkerGraph) vertex.graph();
-        if (graph.vertexIndex instanceof TemporalTinkerIndex) {
-            ((TemporalTinkerIndex<TinkerVertex>) graph.vertexIndex).syncElementLifetime(vertex);
+        if (graph.vertexIndex instanceof TemporalIndex) {
+            ((TemporalIndex<TinkerVertex>) graph.vertexIndex).syncElementLifetime(vertex);
         }
     }
 
     public static void autoUpdateLifetimeIndex(final TinkerEdge edge) {
         final AbstractTinkerGraph graph = (AbstractTinkerGraph) edge.graph();
-        if (graph.edgeIndex instanceof TemporalTinkerIndex) {
-            ((TemporalTinkerIndex<TinkerEdge>) graph.edgeIndex).syncElementLifetime(edge);
+        if (graph.edgeIndex instanceof TemporalIndex) {
+            ((TemporalIndex<TinkerEdge>) graph.edgeIndex).syncElementLifetime(edge);
         }
     }
 
@@ -102,5 +102,39 @@ public final class TinkerIndexHelper {
         final AbstractTinkerGraph graph = (AbstractTinkerGraph) edge.graph();
         if (graph.edgeIndex != null)
             graph.edgeIndex.remove(key, value, edge);
+    }
+
+    public static void recordTemporalAllenRead(final AbstractTinkerGraph graph,
+                                               final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                               final org.apache.tinkerpop.gremlin.process.traversal.Temporal relation,
+                                               final Object referenceTarget) {
+        if (!(graph instanceof TinkerTransactionGraph) || relation == null) {
+            return;
+        }
+        final org.apache.tinkerpop.gremlin.structure.temporal.Lifetime queryLifetime;
+        try {
+            queryLifetime = org.apache.tinkerpop.gremlin.process.traversal.Temporal.extractLifetime(referenceTarget);
+        } catch (final RuntimeException ignored) {
+            return;
+        }
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return;
+        }
+        graph.tx().readWrite();
+        ((TinkerTransaction) graph.tx()).recordTemporalRead(elementClass,
+                org.apache.tinkerpop.gremlin.structure.temporal.Lifetime.TEMPORAL_INTERVALS,
+                lt -> relation.test(lt, queryLifetime, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL)
+                        || relation.test(lt, queryLifetime, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ANY));
+    }
+
+    public static void recordTemporalHasRead(final AbstractTinkerGraph graph,
+                                             final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                             final String key,
+                                             final org.apache.tinkerpop.gremlin.process.traversal.TemporalP predicate) {
+        if (!(graph instanceof TinkerTransactionGraph) || predicate == null || key == null) {
+            return;
+        }
+        graph.tx().readWrite();
+        ((TinkerTransaction) graph.tx()).recordTemporalRead(elementClass, key, predicate::test);
     }
 }

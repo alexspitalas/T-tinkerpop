@@ -25,17 +25,24 @@ import org.apache.tinkerpop.gremlin.process.traversal.Bytecode;
 import org.apache.tinkerpop.gremlin.process.traversal.P;
 import org.apache.tinkerpop.gremlin.process.traversal.Pick;
 import org.apache.tinkerpop.gremlin.process.traversal.SackFunctions;
+import org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget;
 import org.apache.tinkerpop.gremlin.process.traversal.Script;
+import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
+import org.apache.tinkerpop.gremlin.process.traversal.TemporalP;
 import org.apache.tinkerpop.gremlin.process.traversal.TextP;
 import org.apache.tinkerpop.gremlin.process.traversal.Translator;
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource;
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.TraversalStrategyProxy;
 import org.apache.tinkerpop.gremlin.process.traversal.util.ConnectiveP;
 import org.apache.tinkerpop.gremlin.process.traversal.util.OrP;
 import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
 import org.apache.tinkerpop.gremlin.util.NumberHelper;
 import org.apache.tinkerpop.gremlin.util.function.Lambda;
@@ -131,6 +138,66 @@ public final class GolangTranslator implements Translator.ScriptTranslator {
         @Override
         protected String getSyntax(final Boolean o) {
             return o.toString();
+        }
+
+        @Override
+        protected Script convertToScript(final Object object) {
+            if (!withParameters) {
+                if (object instanceof Lifetime) {
+                    final Lifetime lt = (Lifetime) object;
+                    if (lt.isEmpty()) return script.append(GO_PACKAGE_NAME + "EmptyLifetime()");
+                    if (lt.isUnbounded()) return script.append(GO_PACKAGE_NAME + "UnboundedLifetime()");
+                    final StringBuilder sb = new StringBuilder("&").append(GO_PACKAGE_NAME).append("Lifetime{Intervals: []")
+                            .append(GO_PACKAGE_NAME).append("Interval{");
+                    for (int i = 0; i < lt.getIntervalCount(); i++) {
+                        if (i > 0) sb.append(", ");
+                        sb.append("{StartMillis: ").append(lt.getStartMillis(i))
+                          .append(", EndMillis: ").append(lt.getEndMillis(i)).append("}");
+                    }
+                    sb.append("}}");
+                    return script.append(sb.toString());
+                } else if (object instanceof Lifetime.Interval) {
+                    final Lifetime.Interval iv = (Lifetime.Interval) object;
+                    return script.append(GO_PACKAGE_NAME + "Interval{StartMillis: " + iv.getStartMillis() + ", EndMillis: " + iv.getEndMillis() + "}");
+                } else if (object instanceof GeneralizedRelation) {
+                    return appendGeneralizedRelation((GeneralizedRelation) object);
+                } else if (object instanceof GeneralizedIntervalRelation) {
+                    final GeneralizedIntervalRelation gir = (GeneralizedIntervalRelation) object;
+                    if (gir.isEmpty()) {
+                        return script.append("&" + GO_PACKAGE_NAME + "GeneralizedIntervalRelation{P: " + gir.getP() + ", Q: " + gir.getQ() + ", Empty: true}");
+                    }
+                    script.append("&" + GO_PACKAGE_NAME + "GeneralizedIntervalRelation{P: " + gir.getP() + ", Q: " + gir.getQ() + ", Lower: ");
+                    appendGeneralizedRelation(gir.getLower());
+                    script.append(", Upper: ");
+                    appendGeneralizedRelation(gir.getUpper());
+                    return script.append("}");
+                }
+            }
+            return super.convertToScript(object);
+        }
+
+        private Script appendGeneralizedRelation(final GeneralizedRelation rel) {
+            final StringBuilder sb = new StringBuilder("&").append(GO_PACKAGE_NAME)
+                    .append("GeneralizedRelation{P: ").append(rel.getP())
+                    .append(", Q: ").append(rel.getQ())
+                    .append(", Zones: []int32{");
+            for (int i = 1; i <= rel.getP(); i++) {
+                if (i > 1) sb.append(", ");
+                sb.append(rel.getZone(i));
+            }
+            sb.append("}}");
+            return script.append(sb.toString());
+        }
+
+        private static String screamingSnakeToPascal(final String s) {
+            final StringBuilder sb = new StringBuilder();
+            for (final String part : s.split("_")) {
+                if (!part.isEmpty()) {
+                    sb.append(Character.toUpperCase(part.charAt(0)))
+                      .append(part.substring(1).toLowerCase());
+                }
+            }
+            return sb.toString();
         }
 
         @Override
@@ -237,6 +304,12 @@ public final class GolangTranslator implements Translator.ScriptTranslator {
 
         @Override
         protected Script produceScript(final Enum<?> o) {
+            if (o instanceof Temporal.Quantifier) {
+                return script.append(GO_PACKAGE_NAME + "TemporalQuantifier." + screamingSnakeToPascal(o.name()));
+            }
+            if (o instanceof LifetimeStep.LifetimeMode || o instanceof Lifetime.DropMode || o instanceof TemporalPathTarget) {
+                return script.append(GO_PACKAGE_NAME + o.getDeclaringClass().getSimpleName() + "." + screamingSnakeToPascal(o.name()));
+            }
             return script.append(GO_PACKAGE_NAME + o.getDeclaringClass().getSimpleName() + "." + resolveSymbol(o.toString()));
         }
 
@@ -332,6 +405,25 @@ public final class GolangTranslator implements Translator.ScriptTranslator {
             if (p instanceof TextP) {
                 script.append(GO_PACKAGE_NAME + "TextP.").append(resolveSymbol(p.getPredicateName())).append("(");
                 convertToScript(p.getValue());
+            } else if (p instanceof TemporalP) {
+                final TemporalP tp = (TemporalP) p;
+                script.append(GO_PACKAGE_NAME + "TemporalP.").append(resolveSymbol(tp.getPredicateName())).append("(");
+                convertToScript(tp.getValue());
+                if (tp.getGeneralizedRelation() != null) {
+                    script.append(", ");
+                    convertToScript(tp.getGeneralizedRelation());
+                } else if (tp.getGeneralizedIntervalRelation() != null) {
+                    script.append(", ");
+                    convertToScript(tp.getGeneralizedIntervalRelation());
+                }
+                script.append(")");
+                if (tp.getQuantifier() == Temporal.Quantifier.ANY) {
+                    script.append(".Any()");
+                }
+                if (tp.isNegated()) {
+                    script.append(".Negate()");
+                }
+                return script;
             } else if (p instanceof ConnectiveP) {
                 // ConnectiveP gets some special handling because it's reduced to and(P, P, P) and we want it
                 // generated the way it was written which was P.and(P).and(P)

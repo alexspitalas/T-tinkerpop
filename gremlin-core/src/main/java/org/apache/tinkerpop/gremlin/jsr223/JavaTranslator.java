@@ -272,15 +272,23 @@ public final class JavaTranslator<S extends TraversalSource, T extends Traversal
                                 // be the case. if we find that is not happening we either fix that specific
                                 // inconsistency, start special casing those method finds here, or as mentioned above
                                 // do something far more drastic that doesn't involve reflection.
-                                if (i < argumentsCopy.length && (null == argumentsCopy[i] ||
-                                        (argumentsCopy[i] != null && (
-                                        parameters[i].getType().isAssignableFrom(argumentsCopy[i].getClass()) ||
-                                                (parameters[i].getType().isPrimitive() &&
-                                                        (Number.class.isAssignableFrom(argumentsCopy[i].getClass()) ||
-                                                                argumentsCopy[i].getClass().equals(Boolean.class) ||
-                                                                argumentsCopy[i].getClass().equals(Byte.class) ||
-                                                                argumentsCopy[i].getClass().equals(Character.class))))))) {
-                                    newArguments[i] = argumentsCopy[i];
+                                if (i >= argumentsCopy.length) {
+                                    found = false;
+                                    break;
+                                }
+                                final Object arg = argumentsCopy[i];
+                                final Class<?> paramType = parameters[i].getType();
+                                if (null == arg) {
+                                    newArguments[i] = null;
+                                } else if (paramType.isAssignableFrom(arg.getClass())) {
+                                    newArguments[i] = arg;
+                                } else if (paramType.isPrimitive()) {
+                                    final Object coerced = coercePrimitiveArgument(paramType, arg);
+                                    if (coerced == UNMATCHED_PRIMITIVE) {
+                                        found = false;
+                                        break;
+                                    }
+                                    newArguments[i] = coerced;
                                 } else {
                                     found = false;
                                     break;
@@ -319,6 +327,78 @@ public final class JavaTranslator<S extends TraversalSource, T extends Traversal
         // for the supplied arguments
         throw new IllegalArgumentException(generateMethodNotFoundMessage(
                 "Could not locate exact method given the supplied arguments", delegate, methodName, argumentsCopy));
+    }
+
+    private static final Object UNMATCHED_PRIMITIVE = new Object();
+
+    private static Object coercePrimitiveArgument(final Class<?> primitiveType, final Object arg) {
+        if (primitiveType == boolean.class) {
+            return arg instanceof Boolean ? arg : UNMATCHED_PRIMITIVE;
+        }
+        if (primitiveType == char.class) {
+            return arg instanceof Character ? arg : UNMATCHED_PRIMITIVE;
+        }
+        if (!(arg instanceof Number)) {
+            return UNMATCHED_PRIMITIVE;
+        }
+        if (primitiveType == double.class) {
+            return ((Number) arg).doubleValue();
+        }
+        if (primitiveType == float.class) {
+            return ((Number) arg).floatValue();
+        }
+        if (primitiveType == long.class) {
+            if (arg instanceof Long || arg instanceof Integer || arg instanceof Short || arg instanceof Byte) {
+                return ((Number) arg).longValue();
+            }
+            if (arg instanceof java.math.BigInteger) {
+                final java.math.BigInteger bi = (java.math.BigInteger) arg;
+                return bi.bitLength() <= 63 ? bi.longValue() : UNMATCHED_PRIMITIVE;
+            }
+            return UNMATCHED_PRIMITIVE;
+        }
+        if (primitiveType == int.class) {
+            if (arg instanceof Integer || arg instanceof Short || arg instanceof Byte) {
+                return ((Number) arg).intValue();
+            }
+            if (arg instanceof Long) {
+                final long v = (Long) arg;
+                return (v >= Integer.MIN_VALUE && v <= Integer.MAX_VALUE) ? (int) v : UNMATCHED_PRIMITIVE;
+            }
+            if (arg instanceof java.math.BigInteger) {
+                final java.math.BigInteger bi = (java.math.BigInteger) arg;
+                return bi.bitLength() <= 31 ? bi.intValue() : UNMATCHED_PRIMITIVE;
+            }
+            return UNMATCHED_PRIMITIVE;
+        }
+        if (primitiveType == short.class) {
+            if (arg instanceof Short || arg instanceof Byte) {
+                return ((Number) arg).shortValue();
+            }
+            if (arg instanceof Integer || arg instanceof Long) {
+                final long v = ((Number) arg).longValue();
+                return (v >= Short.MIN_VALUE && v <= Short.MAX_VALUE) ? (short) v : UNMATCHED_PRIMITIVE;
+            }
+            if (arg instanceof java.math.BigInteger) {
+                final java.math.BigInteger bi = (java.math.BigInteger) arg;
+                return (bi.bitLength() <= 15) ? bi.shortValue() : UNMATCHED_PRIMITIVE;
+            }
+            return UNMATCHED_PRIMITIVE;
+        }
+        if (primitiveType == byte.class) {
+            if (arg instanceof Byte) {
+                return arg;
+            }
+            if (arg instanceof Short || arg instanceof Integer || arg instanceof Long) {
+                final long v = ((Number) arg).longValue();
+                return (v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) ? (byte) v : UNMATCHED_PRIMITIVE;
+            }
+            if (arg instanceof java.math.BigInteger) {
+                final java.math.BigInteger bi = (java.math.BigInteger) arg;
+                return (bi.bitLength() <= 7) ? bi.byteValue() : UNMATCHED_PRIMITIVE;
+            }
+        }
+        return UNMATCHED_PRIMITIVE;
     }
 
     /**

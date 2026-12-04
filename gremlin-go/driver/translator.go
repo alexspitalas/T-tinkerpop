@@ -80,6 +80,34 @@ func (t *translator) translate(bytecode *Bytecode, initial bool) (string, error)
 	return translated, nil
 }
 
+var temporalStepOperators = map[string]bool{
+	"atTime":               true,
+	"window":               true,
+	"lifetime":             true,
+	"lifetimeProperty":     true,
+	"addInterval":          true,
+	"dropInterval":         true,
+	"tbfs":                 true,
+	"temporalShortestPath": true,
+	"temporalIntersects":   true,
+	"temporalDisjoint":     true,
+	"temporalOverlaps":     true,
+	"temporalBefore":       true,
+	"temporalAfter":        true,
+	"temporalOverlappedBy": true,
+	"temporalMeets":        true,
+	"temporalMetBy":        true,
+	"temporalDuring":       true,
+	"temporalContains":     true,
+	"temporalEquals":       true,
+	"temporalStarts":       true,
+	"temporalStartedBy":    true,
+	"temporalFinishes":     true,
+	"temporalFinishedBy":   true,
+	"temporalGeneralized":  true,
+	"temporalBetween":      true,
+}
+
 func (t *translator) translateInstruction(instruction instruction) (string, error) {
 	instructionString := fmt.Sprintf("%v(", instruction.operator)
 
@@ -96,6 +124,17 @@ func (t *translator) translateInstruction(instruction instruction) (string, erro
 					return "", err
 				}
 				instructionString += translatedArg
+				continue
+			}
+		}
+
+		if tv, ok := arg.(time.Time); ok {
+			isInitialTimeWith := instruction.operator == "with" &&
+				index == 1 &&
+				len(instruction.arguments) >= 2 &&
+				(instruction.arguments[0] == "initialTime" || instruction.arguments[0] == TemporalShortestPath.InitialTime)
+			if temporalStepOperators[instruction.operator] || isInitialTimeWith {
+				instructionString += fmt.Sprintf("new Date(%dL)", tv.UnixMilli())
 				continue
 			}
 		}
@@ -187,6 +226,21 @@ func (t *translator) translateTextPredicate(v *textP) (string, error) {
 		return "", nil
 	}
 
+	if (v.operator == "and" || v.operator == "or") && len(v.values) >= 2 {
+		acc, err := t.toString(v.values[0])
+		if err != nil {
+			return "", err
+		}
+		for _, nxt := range v.values[1:] {
+			right, err := t.toString(nxt)
+			if err != nil {
+				return "", err
+			}
+			acc = fmt.Sprintf("%s.%s(%s)", acc, v.operator, right)
+		}
+		return acc, nil
+	}
+
 	instructionString := ""
 	instructionString += v.operator
 	instructionString += "("
@@ -215,10 +269,97 @@ func (t *translator) translateTextPredicate(v *textP) (string, error) {
 	return instructionString, nil
 }
 
+func (t *translator) translateTemporalPredicate(tp *TemporalPredicate) (string, error) {
+	if tp == nil {
+		return "null", nil
+	}
+	var valStr string
+	if tv, ok := tp.Value.(time.Time); ok {
+		valStr = fmt.Sprintf("new Date(%dL)", tv.UnixMilli())
+	} else {
+		var err error
+		valStr, err = t.toString(tp.Value)
+		if err != nil {
+			return "", err
+		}
+	}
+	res := fmt.Sprintf("TemporalP.%s(%s", tp.BiPredicate, valStr)
+	if tp.GeneralizedRelation != nil {
+		relStr, err := t.toString(tp.GeneralizedRelation)
+		if err != nil {
+			return "", err
+		}
+		res += "," + relStr
+	} else if tp.GeneralizedIntervalRelation != nil {
+		irelStr, err := t.toString(tp.GeneralizedIntervalRelation)
+		if err != nil {
+			return "", err
+		}
+		res += "," + irelStr
+	}
+	res += ")"
+	if tp.Quantifier == TemporalQuantifier.Any {
+		res += ".any()"
+	}
+	if tp.Negated {
+		res += ".negate()"
+	}
+	return res, nil
+}
+
+func (t *translator) translateLifetime(lt *Lifetime) string {
+	if lt == nil || lt.IsEmpty() {
+		return "Lifetime.empty()"
+	}
+	if lt.IsUnbounded() {
+		return "Lifetime.UNBOUNDED"
+	}
+	return fmt.Sprintf("Lifetime.fromTemporalIntervals('%s')", lt.ToTemporalIntervalsString())
+}
+
+func (t *translator) translateGeneralizedRelation(gr *GeneralizedRelation) string {
+	if gr == nil {
+		return "null"
+	}
+	parts := make([]string, 0, len(gr.Zones)+2)
+	parts = append(parts, fmt.Sprintf("%d", gr.P), fmt.Sprintf("%d", gr.Q))
+	for _, z := range gr.Zones {
+		parts = append(parts, fmt.Sprintf("%d", z))
+	}
+	return fmt.Sprintf("new GeneralizedRelation(%s)", strings.Join(parts, ","))
+}
+
+func (t *translator) translateGeneralizedIntervalRelation(gir *GeneralizedIntervalRelation) string {
+	if gir == nil {
+		return "null"
+	}
+	if gir.Empty {
+		return fmt.Sprintf("GeneralizedIntervalRelation.empty(%d,%d)", gir.P, gir.Q)
+	}
+	return fmt.Sprintf("new GeneralizedIntervalRelation(%s,%s)",
+		t.translateGeneralizedRelation(gir.Lower),
+		t.translateGeneralizedRelation(gir.Upper))
+}
+
 func (t *translator) translatePredicate(v *p) (string, error) {
 
 	if v.operator == "" || len(v.values) == 0 {
 		return "", nil
+	}
+
+	if (v.operator == "and" || v.operator == "or") && len(v.values) >= 2 {
+		acc, err := t.toString(v.values[0])
+		if err != nil {
+			return "", err
+		}
+		for _, nxt := range v.values[1:] {
+			right, err := t.toString(nxt)
+			if err != nil {
+				return "", err
+			}
+			acc = fmt.Sprintf("%s.%s(%s)", acc, v.operator, right)
+		}
+		return acc, nil
 	}
 
 	instructionString := ""
@@ -231,7 +372,7 @@ func (t *translator) translatePredicate(v *p) (string, error) {
 		}
 		instructionString += argString
 	} else if len(v.values) > 1 {
-		if v.operator != "between" && v.operator != "inside" {
+		if v.operator != "between" && v.operator != "inside" && v.operator != "outside" {
 			instructionString += "["
 		}
 		for index, arg := range v.values {
@@ -245,7 +386,7 @@ func (t *translator) translatePredicate(v *p) (string, error) {
 				instructionString += ","
 			}
 		}
-		if v.operator != "between" && v.operator != "inside" {
+		if v.operator != "between" && v.operator != "inside" && v.operator != "outside" {
 			instructionString += "]"
 		}
 	}
@@ -256,9 +397,12 @@ func (t *translator) translatePredicate(v *p) (string, error) {
 }
 
 func (t *translator) translateTraversalStrategy(v *traversalStrategy) (string, error) {
+	className := getGroovyClassName(v.name)
+	if len(v.configuration) == 0 && (className == "TemporalGraphViewStrategy" || className == "TemporalGraphStepStrategy") {
+		return fmt.Sprintf("%s.instance()", className), nil
+	}
 
 	instructionString := ""
-	className := getGroovyClassName(v.name)
 	instructionString += fmt.Sprintf("new %v(", className)
 	instructionConfigurationString, err := t.translateMap(interface{}(v.configuration), true)
 	if err != nil {
@@ -294,19 +438,56 @@ func (t *translator) toString(arg interface{}) (string, error) {
 		case *Binding:
 			return v.String(), nil
 		case GraphTraversal:
+			return t.translate(v.Bytecode, false)
 		case *GraphTraversal:
 			return t.translate(v.Bytecode, false)
 		case traversalStrategy:
+			return t.translateTraversalStrategy(&v)
 		case *traversalStrategy:
 			return t.translateTraversalStrategy(v)
 		case *Bytecode:
 			return t.translate(v, false)
 		case textP:
+			return t.translateTextPredicate(&v)
 		case *textP:
 			return t.translateTextPredicate(v)
 		case p:
+			return t.translatePredicate(&v)
 		case *p:
 			return t.translatePredicate(v)
+		case TemporalPredicate:
+			return t.translateTemporalPredicate(&v)
+		case *TemporalPredicate:
+			return t.translateTemporalPredicate(v)
+		case Lifetime:
+			return t.translateLifetime(&v), nil
+		case *Lifetime:
+			return t.translateLifetime(v), nil
+		case Interval:
+			return fmt.Sprintf("new Lifetime.Interval(%dL,%dL)", v.StartMillis, v.EndMillis), nil
+		case *Interval:
+			if v == nil {
+				return "null", nil
+			}
+			return fmt.Sprintf("new Lifetime.Interval(%dL,%dL)", v.StartMillis, v.EndMillis), nil
+		case GeneralizedRelation:
+			return t.translateGeneralizedRelation(&v), nil
+		case *GeneralizedRelation:
+			return t.translateGeneralizedRelation(v), nil
+		case GeneralizedIntervalRelation:
+			return t.translateGeneralizedIntervalRelation(&v), nil
+		case *GeneralizedIntervalRelation:
+			return t.translateGeneralizedIntervalRelation(v), nil
+		case lifetimeMode:
+			return fmt.Sprintf("LifetimeMode.%s", string(v)), nil
+		case dropMode:
+			return fmt.Sprintf("DropMode.%s", string(v)), nil
+		case temporalPathTarget:
+			return fmt.Sprintf("TemporalPathTarget.%s", string(v)), nil
+		case temporal:
+			return fmt.Sprintf("Temporal.%s", string(v)), nil
+		case temporalQuantifier:
+			return fmt.Sprintf("Temporal.Quantifier.%s", string(v)), nil
 		default:
 			{
 				switch v := arg.(type) {
@@ -347,8 +528,11 @@ func getGroovyClassName(classPath string) string {
 }
 
 func timeToGroovyTime(t time.Time) string {
+	_, offset := t.Zone()
+	if t.Nanosecond() != 0 || offset != 0 || t.Year() < 1900 || t.Year() > 9999 {
+		return fmt.Sprintf("new Date(%dL)", t.UnixMilli())
+	}
 	return fmt.Sprintf("new Date(%v,%v,%v,%v,%v,%v)", t.Year()-1900, int(t.Month()), t.Day(), t.Hour(), t.Minute(), t.Second())
-
 }
 
 var groovyWithOptions map[any]string = map[any]string{

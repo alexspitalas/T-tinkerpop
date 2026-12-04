@@ -402,15 +402,23 @@ public class LifetimeTest {
                 org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ANY,
                 org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL,
                 org.apache.tinkerpop.gremlin.process.traversal.TemporalP.intersects(multi),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(multi).negate(),
                 org.apache.tinkerpop.gremlin.process.traversal.TemporalP.during(multi).any(),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.during(multi).any().negate(),
                 org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
                         org.apache.tinkerpop.gremlin.process.traversal.Temporal.precedes,
                         org.apache.tinkerpop.gremlin.process.traversal.Temporal.meets, multi),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
+                        org.apache.tinkerpop.gremlin.process.traversal.Temporal.precedes,
+                        org.apache.tinkerpop.gremlin.process.traversal.Temporal.meets, multi).negate(),
                 org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
                         org.apache.tinkerpop.gremlin.process.traversal.Temporal.starts,
                         org.apache.tinkerpop.gremlin.process.traversal.Temporal.finishes, multi).any(),
                 org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.of(4, 0, 2, 5, 8)),
                 org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.ALLEN_MEETS).any(),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.ALLEN_MEETS).any().negate(),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi).negate(),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi).any().negate(),
                 org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep.LifetimeMode.ADD,
                 Lifetime.DropMode.HARD,
                 org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget.EARLIEST_ARRIVAL,
@@ -452,15 +460,23 @@ public class LifetimeTest {
                     org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ANY,
                     org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL,
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.intersects(multi),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(multi).negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.during(multi).any(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.during(multi).any().negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.precedes,
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.meets, multi),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
+                            org.apache.tinkerpop.gremlin.process.traversal.Temporal.precedes,
+                            org.apache.tinkerpop.gremlin.process.traversal.Temporal.meets, multi).negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.starts,
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.finishes, multi).any(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.of(4, 0, 2, 5, 8)),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.ALLEN_MEETS).any(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.ALLEN_MEETS).any().negate(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi).negate(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi).any().negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep.LifetimeMode.DROP,
                     Lifetime.DropMode.HARD,
                     org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget.LATEST_DEPARTURE,
@@ -502,15 +518,23 @@ public class LifetimeTest {
                     org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ANY,
                     org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL,
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.intersects(multi),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(multi).negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.during(multi).any(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.during(multi).any().negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.precedes,
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.meets, multi),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
+                            org.apache.tinkerpop.gremlin.process.traversal.Temporal.precedes,
+                            org.apache.tinkerpop.gremlin.process.traversal.Temporal.meets, multi).negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.between(
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.starts,
                             org.apache.tinkerpop.gremlin.process.traversal.Temporal.finishes, multi).any(),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.of(4, 0, 2, 5, 8)),
                     org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.ALLEN_MEETS).any(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi, GeneralizedRelation.ALLEN_MEETS).any().negate(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi).negate(),
+                    org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multi).any().negate(),
                     org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphViewStrategy.instance(),
                     org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy.instance(),
                     org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep.LifetimeMode.ADD,
@@ -628,6 +652,196 @@ public class LifetimeTest {
         assertEquals(boundaryPoint, closedRight.intersection(startingAtBoundary));
         assertEquals(boundaryPoint, startingAtBoundary.intersection(closedRight));
         assertEquals(overlappingClosedRight, closedRight.intersection(overlappingClosedRight));
+    }
+
+    @Test
+    public void shouldReturnFalseForNullOrEmptyLifetimesInTemporalPAndLifetimeHelper() {
+        final Element untimed = elementWithProperties(null, null);
+        assertFalse(org.apache.tinkerpop.gremlin.util.LifetimeHelper.isAliveDuring(untimed, null));
+        assertFalse(org.apache.tinkerpop.gremlin.util.LifetimeHelper.isAliveDuring(untimed, Lifetime.EMPTY));
+
+        final Lifetime valid = Lifetime.from(100L, 200L);
+        assertFalse(org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(valid).test(Lifetime.EMPTY));
+        assertFalse(org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(valid).negate().test(Lifetime.EMPTY));
+        assertFalse(org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(valid).negate().test(null));
+        assertFalse(org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(Lifetime.EMPTY).negate().test(valid));
+    }
+
+    @Test
+    public void shouldDropPointInstantFromHalfOpenIntervalWithoutSilentNoOp() {
+        final Lifetime split = Lifetime.from(100L, 200L).dropInterval(150L, 150L);
+        assertEquals(2, split.getIntervalCount());
+        assertEquals(Lifetime.from(100L, 150L).addInterval(151L, 200L), split);
+        assertTrue(split.contains(149L));
+        assertFalse(split.contains(150L));
+        assertTrue(split.contains(151L));
+
+        final Lifetime dropStart = Lifetime.from(100L, 200L).dropInterval(100L, 100L);
+        assertEquals(Lifetime.from(101L, 200L), dropStart);
+        assertFalse(dropStart.contains(100L));
+        assertTrue(dropStart.contains(101L));
+
+        final Lifetime dropLastMillis = Lifetime.from(100L, 200L).dropInterval(199L, 199L);
+        assertEquals(Lifetime.from(100L, 199L), dropLastMillis);
+        assertTrue(dropLastMillis.contains(198L));
+        assertFalse(dropLastMillis.contains(199L));
+
+        assertSame(Lifetime.EMPTY, Lifetime.from(100L, 101L).dropInterval(100L, 100L));
+        assertFalse(Lifetime.UNBOUNDED.dropInterval(0L, 0L).contains(0L));
+    }
+
+    @Test
+    public void shouldPreserveTemporalStrategySingletonsAndNonCancelingPageRankHashCode() throws Exception {
+        final org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphViewStrategy viewStrategy =
+                org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphViewStrategy.instance();
+        final org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy stepStrategy =
+                org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy.instance();
+
+        assertSame(viewStrategy, Serializer.deserializeObject(Serializer.serializeObject(viewStrategy)));
+        assertSame(stepStrategy, Serializer.deserializeObject(Serializer.serializeObject(stepStrategy)));
+
+        for (final org.apache.tinkerpop.gremlin.structure.io.gryo.GryoVersion version :
+                org.apache.tinkerpop.gremlin.structure.io.gryo.GryoVersion.values()) {
+            final org.apache.tinkerpop.gremlin.structure.io.gryo.GryoMapper mapper =
+                    org.apache.tinkerpop.gremlin.structure.io.gryo.GryoMapper.build().version(version).create();
+            final org.apache.tinkerpop.gremlin.structure.io.gryo.GryoWriter writer =
+                    org.apache.tinkerpop.gremlin.structure.io.gryo.GryoWriter.build().mapper(mapper).create();
+            final org.apache.tinkerpop.gremlin.structure.io.gryo.GryoReader reader =
+                    org.apache.tinkerpop.gremlin.structure.io.gryo.GryoReader.build().mapper(mapper).create();
+
+            final java.io.ByteArrayOutputStream out1 = new java.io.ByteArrayOutputStream();
+            writer.writeObject(out1, viewStrategy);
+            assertSame(viewStrategy, reader.readObject(new java.io.ByteArrayInputStream(out1.toByteArray()),
+                    org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphViewStrategy.class));
+
+            final java.io.ByteArrayOutputStream out2 = new java.io.ByteArrayOutputStream();
+            writer.writeObject(out2, stepStrategy);
+            assertSame(stepStrategy, reader.readObject(new java.io.ByteArrayInputStream(out2.toByteArray()),
+                    org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy.class));
+        }
+
+        final Traversal.Admin<?, ?> prA = __.temporalPageRank().asAdmin();
+        final Traversal.Admin<?, ?> prB = __.temporalPageRank().asAdmin();
+        ((org.apache.tinkerpop.gremlin.process.traversal.step.Configuring) prA.getSteps().get(0)).configure(
+                org.apache.tinkerpop.gremlin.process.traversal.step.map.TemporalPageRank.alpha, 0.5,
+                org.apache.tinkerpop.gremlin.process.traversal.step.map.TemporalPageRank.beta, 0.5);
+        ((org.apache.tinkerpop.gremlin.process.traversal.step.Configuring) prB.getSteps().get(0)).configure(
+                org.apache.tinkerpop.gremlin.process.traversal.step.map.TemporalPageRank.alpha, 0.85,
+                org.apache.tinkerpop.gremlin.process.traversal.step.map.TemporalPageRank.beta, 0.85);
+        org.junit.Assert.assertNotEquals(prA.getSteps().get(0).hashCode(), prB.getSteps().get(0).hashCode());
+    }
+
+    @Test
+    public void shouldUnwrapTemporalElementAndSupportUnboundedMaxMillisWireAndScriptTranslators() throws Exception {
+        // 1. Lifetime.fromProperties / fromPropertiesRaw / hasLifetimeProperties on TemporalVertex decorator
+        final org.apache.tinkerpop.gremlin.structure.util.star.StarGraph sg =
+                org.apache.tinkerpop.gremlin.structure.util.star.StarGraph.open();
+        final org.apache.tinkerpop.gremlin.structure.Vertex baseV = sg.addVertex("person");
+        Lifetime.from(100L, 500L).attachTo(baseV);
+        final TemporalVertex decorated = new TemporalVertex(baseV, Lifetime.from(200L, 300L));
+        assertEquals(Lifetime.from(200L, 300L), decorated.getLifetime());
+        assertEquals(Lifetime.from(200L, 300L), Lifetime.fromProperties(decorated));
+        assertEquals("getLifetimeFromProperties must unwrap TemporalVertex and return persisted lifetime",
+                Lifetime.from(100L, 500L), Lifetime.getLifetimeFromProperties(decorated));
+        assertEquals(Lifetime.from(100L, 500L), Lifetime.fromPropertiesRaw(decorated));
+        assertTrue(Lifetime.hasLifetimeProperties(decorated));
+
+        // 2. Lifetime.UNBOUNDED.contains(MAX_MILLIS / MAX_DATE) & Lifetime.from((List) null) & WindowStep null check
+        assertTrue(Lifetime.UNBOUNDED.contains(Lifetime.MAX_MILLIS));
+        assertTrue(Lifetime.UNBOUNDED.contains(Lifetime.MIN_MILLIS));
+        assertTrue(Lifetime.UNBOUNDED.contains(Lifetime.MAX_DATE));
+        assertSame(Lifetime.EMPTY, Lifetime.from((java.util.List<Lifetime.Interval>) null));
+        try {
+            new org.apache.tinkerpop.gremlin.process.traversal.step.filter.WindowStep<>(__.identity().asAdmin(), null);
+            org.junit.Assert.fail("Expected NullPointerException for null window");
+        } catch (final NullPointerException expected) {
+            assertTrue(expected.getMessage().contains("window"));
+        }
+
+        // 3. VertexStep.clone() deep-clones AllenFilterSteps
+        final Traversal.Admin<?, ?> outTrav = __.out("knows").temporalOverlaps(Lifetime.from(10L, 20L)).asAdmin();
+        outTrav.applyStrategies();
+        final Traversal.Admin<?, ?> outCloned = outTrav.clone();
+        final org.apache.tinkerpop.gremlin.process.traversal.step.map.VertexStep<?> vsOrig =
+                (org.apache.tinkerpop.gremlin.process.traversal.step.map.VertexStep<?>) outTrav.getSteps().get(0);
+        final org.apache.tinkerpop.gremlin.process.traversal.step.map.VertexStep<?> vsClone =
+                (org.apache.tinkerpop.gremlin.process.traversal.step.map.VertexStep<?>) outCloned.getSteps().get(0);
+        if (!vsOrig.getAllenFilterSteps().isEmpty()) {
+            org.junit.Assert.assertNotSame(vsOrig.getAllenFilterSteps().get(0), vsClone.getAllenFilterSteps().get(0));
+        }
+
+        // 4. GraphBinary & GraphSON V2/V3 wire round-trips for temporal types & predicates
+        final org.apache.tinkerpop.gremlin.structure.io.binary.GraphBinaryWriter gbWriter =
+                new org.apache.tinkerpop.gremlin.structure.io.binary.GraphBinaryWriter();
+        final org.apache.tinkerpop.gremlin.structure.io.binary.GraphBinaryReader gbReader =
+                new org.apache.tinkerpop.gremlin.structure.io.binary.GraphBinaryReader();
+        final GeneralizedRelation gr = new GeneralizedRelation(2, 2, 0, 2);
+        final GeneralizedIntervalRelation gir = new GeneralizedIntervalRelation(
+                new GeneralizedRelation(2, 2, 0, 1), new GeneralizedRelation(2, 2, 0, 2));
+        final Lifetime multiLt = Lifetime.from(100L, 200L).addInterval(400L, 500L);
+        final Object[] wireObjects = new Object[]{
+                Lifetime.EMPTY,
+                Lifetime.UNBOUNDED,
+                multiLt,
+                gr,
+                gir,
+                GeneralizedIntervalRelation.empty(2, 2),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(multiLt),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.overlaps(multiLt).any().negate(),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multiLt, gr).any(),
+                org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multiLt, gir).negate(),
+                org.apache.tinkerpop.gremlin.process.traversal.P.eq("a").and(
+                        org.apache.tinkerpop.gremlin.process.traversal.TemporalP.intersects(multiLt))
+        };
+        for (final Object obj : wireObjects) {
+            final org.apache.tinkerpop.gremlin.structure.io.Buffer buf = createTestBuffer(4096);
+            gbWriter.write(obj, buf);
+            assertEquals("GraphBinary round-trip failed for " + obj, obj, gbReader.read(buf));
+
+            for (final org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONVersion ver :
+                    new org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONVersion[]{
+                            org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONVersion.V2_0,
+                            org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONVersion.V3_0}) {
+                final org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONMapper gsMapper =
+                        org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONMapper.build().version(ver).create();
+                final org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONWriter gsWriter =
+                        org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONWriter.build().mapper(gsMapper).create();
+                final org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONReader gsReader =
+                        org.apache.tinkerpop.gremlin.structure.io.graphson.GraphSONReader.build().mapper(gsMapper).create();
+                final java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+                gsWriter.writeObject(baos, obj);
+                final Object gsDecoded = gsReader.readObject(new java.io.ByteArrayInputStream(baos.toByteArray()), Object.class);
+                assertEquals("GraphSON " + ver + " round-trip failed for " + obj, obj, gsDecoded);
+            }
+        }
+
+        // 5. PythonTranslator, JavascriptTranslator, DotNetTranslator, GolangTranslator temporal coverage
+        final org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource g =
+                org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph.instance().traversal();
+        final org.apache.tinkerpop.gremlin.process.traversal.Bytecode bc = g.V()
+                .has("span", org.apache.tinkerpop.gremlin.process.traversal.TemporalP.generalized(multiLt, gir).any().negate())
+                .dropInterval(100L, 200L, Lifetime.DropMode.HARD)
+                .asAdmin().getBytecode();
+
+        final String py = org.apache.tinkerpop.gremlin.process.traversal.translator.PythonTranslator.of("g").translate(bc).getScript();
+        assertTrue("Unexpected Python script: " + py,
+                py.contains("TemporalP.generalized(Lifetime.from_temporal_intervals('100:200,400:500'),GeneralizedIntervalRelation(")
+                        && py.contains(").any().negate()") && py.contains("DropMode.HARD"));
+
+        final String js = org.apache.tinkerpop.gremlin.process.traversal.translator.JavascriptTranslator.of("g").translate(bc).getScript();
+        assertTrue("Unexpected JS script: " + js,
+                js.contains("TemporalP.generalized(Lifetime.fromTemporalIntervals(\"100:200,400:500\"), new GeneralizedIntervalRelation(")
+                        && js.contains(").any().negate()") && js.contains("DropMode.HARD"));
+
+        final String cs = org.apache.tinkerpop.gremlin.process.traversal.translator.DotNetTranslator.of("g").translate(bc).getScript();
+        assertTrue("Unexpected C# script: " + cs,
+                cs.contains("TemporalP.Generalized(Lifetime.FromTemporalIntervals(\"100:200,400:500\"), new GeneralizedIntervalRelation(")
+                        && cs.contains(").Any().Negate()") && cs.contains("DropMode.Hard"));
+
+        final String go = org.apache.tinkerpop.gremlin.process.traversal.translator.GolangTranslator.of("g").translate(bc).getScript();
+        assertTrue("Unexpected Go script: " + go,
+                go.contains("gremlingo.TemporalP.Generalized(&gremlingo.Lifetime{Intervals: []gremlingo.Interval{")
+                        && go.contains(").Any().Negate()") && go.contains("gremlingo.DropMode.Hard"));
     }
 
     private static Element elementWithProperties(final Object startTime, final Object endTime) {
