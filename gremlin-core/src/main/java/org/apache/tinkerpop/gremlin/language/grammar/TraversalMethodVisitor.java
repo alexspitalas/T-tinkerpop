@@ -18,13 +18,17 @@
  */
 package org.apache.tinkerpop.gremlin.language.grammar;
 
+import org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget;
 import org.apache.tinkerpop.gremlin.process.traversal.Merge;
 import org.apache.tinkerpop.gremlin.process.traversal.Operator;
 import org.apache.tinkerpop.gremlin.process.traversal.Order;
 import org.apache.tinkerpop.gremlin.process.traversal.Traversal;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversal;
+import org.apache.tinkerpop.gremlin.structure.Direction;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty.Cardinality;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -2048,6 +2052,288 @@ public class TraversalMethodVisitor extends TraversalRootVisitor<GraphTraversal>
     @Override
     public GraphTraversal visitTraversalMethod_dateDiff_Date(final GremlinParser.TraversalMethod_dateDiff_DateContext ctx) {
         return graphTraversal.dateDiff(antlr.argumentVisitor.parseDate(ctx.dateArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_lifetime_Object(final GremlinParser.TraversalMethod_lifetime_ObjectContext ctx) {
+        return graphTraversal.lifetime(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_lifetime_Object_Object(final GremlinParser.TraversalMethod_lifetime_Object_ObjectContext ctx) {
+        return graphTraversal.lifetime(
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_lifetimeProperty_String_Object_Object(final GremlinParser.TraversalMethod_lifetimeProperty_String_Object_ObjectContext ctx) {
+        return graphTraversal.lifetimeProperty(
+                antlr.argumentVisitor.parseString(ctx.stringArgument()),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_lifetimeProperty_String_Object_Object_Object(final GremlinParser.TraversalMethod_lifetimeProperty_String_Object_Object_ObjectContext ctx) {
+        return graphTraversal.lifetimeProperty(
+                antlr.argumentVisitor.parseString(ctx.stringArgument()),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(2)));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_addInterval(final GremlinParser.TraversalMethod_addIntervalContext ctx) {
+        return graphTraversal.addInterval(
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_dropInterval_Object_Object(final GremlinParser.TraversalMethod_dropInterval_Object_ObjectContext ctx) {
+        return graphTraversal.dropInterval(
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_dropInterval_Object_Object_DropMode(final GremlinParser.TraversalMethod_dropInterval_Object_Object_DropModeContext ctx) {
+        return graphTraversal.dropInterval(
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)),
+                antlr.argumentVisitor.parseDropMode(ctx.traversalDropModeArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_getStartTime(final GremlinParser.TraversalMethod_getStartTimeContext ctx) {
+        return graphTraversal.getStartTime();
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_getEndTime(final GremlinParser.TraversalMethod_getEndTimeContext ctx) {
+        return graphTraversal.getEndTime();
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_getLifetime(final GremlinParser.TraversalMethod_getLifetimeContext ctx) {
+        return graphTraversal.getLifetime();
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_atTime(final GremlinParser.TraversalMethod_atTimeContext ctx) {
+        return graphTraversal.atTime(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_window_Object(final GremlinParser.TraversalMethod_window_ObjectContext ctx) {
+        final Object arg = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument());
+        if (!(arg instanceof Lifetime)) {
+            throw new GremlinParserException("window() with 1 argument requires a Lifetime instance");
+        }
+        return graphTraversal.window((Lifetime) arg);
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_window_Object_Object(final GremlinParser.TraversalMethod_window_Object_ObjectContext ctx) {
+        return graphTraversal.window(
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalBefore(final GremlinParser.TraversalMethod_temporalBeforeContext ctx) {
+        return graphTraversal.temporalBefore(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalAfter(final GremlinParser.TraversalMethod_temporalAfterContext ctx) {
+        return graphTraversal.temporalAfter(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalMeets(final GremlinParser.TraversalMethod_temporalMeetsContext ctx) {
+        return graphTraversal.temporalMeets(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalMetBy(final GremlinParser.TraversalMethod_temporalMetByContext ctx) {
+        return graphTraversal.temporalMetBy(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalOverlaps(final GremlinParser.TraversalMethod_temporalOverlapsContext ctx) {
+        return graphTraversal.temporalOverlaps(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalOverlappedBy(final GremlinParser.TraversalMethod_temporalOverlappedByContext ctx) {
+        return graphTraversal.temporalOverlappedBy(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalStarts(final GremlinParser.TraversalMethod_temporalStartsContext ctx) {
+        return graphTraversal.temporalStarts(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalStartedBy(final GremlinParser.TraversalMethod_temporalStartedByContext ctx) {
+        return graphTraversal.temporalStartedBy(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalFinishes(final GremlinParser.TraversalMethod_temporalFinishesContext ctx) {
+        return graphTraversal.temporalFinishes(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalFinishedBy(final GremlinParser.TraversalMethod_temporalFinishedByContext ctx) {
+        return graphTraversal.temporalFinishedBy(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalDuring(final GremlinParser.TraversalMethod_temporalDuringContext ctx) {
+        return graphTraversal.temporalDuring(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalContains(final GremlinParser.TraversalMethod_temporalContainsContext ctx) {
+        return graphTraversal.temporalContains(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalEquals(final GremlinParser.TraversalMethod_temporalEqualsContext ctx) {
+        return graphTraversal.temporalEquals(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalIntersects(final GremlinParser.TraversalMethod_temporalIntersectsContext ctx) {
+        return graphTraversal.temporalIntersects(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalDisjoint(final GremlinParser.TraversalMethod_temporalDisjointContext ctx) {
+        return graphTraversal.temporalDisjoint(antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_continuousPath(final GremlinParser.TraversalMethod_continuousPathContext ctx) {
+        return graphTraversal.continuousPath(antlr.genericVisitor.parseStringVarargs(ctx.stringLiteralVarargs()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_sequentialPath_String(final GremlinParser.TraversalMethod_sequentialPath_StringContext ctx) {
+        if (ctx.stringLiteralVarargs() != null
+                && ctx.stringLiteralVarargs().stringNullableArgument() != null
+                && ctx.stringLiteralVarargs().stringNullableArgument().size() >= 2
+                && ctx.stringLiteralVarargs().stringNullableArgument(0).variable() != null) {
+            final Object first = antlr.argumentVisitor.visitVariable(ctx.stringLiteralVarargs().stringNullableArgument(0).variable());
+            if (first instanceof Number) {
+                final Object second = antlr.argumentVisitor.visitStringNullableArgument(ctx.stringLiteralVarargs().stringNullableArgument(1));
+                final int total = ctx.stringLiteralVarargs().stringNullableArgument().size();
+                final String[] labels = new String[total - 2];
+                for (int i = 2; i < total; i++) {
+                    labels[i - 2] = antlr.argumentVisitor.parseString(ctx.stringLiteralVarargs().stringNullableArgument(i));
+                }
+                return graphTraversal.sequentialPath(((Number) first).longValue(), ((Number) second).longValue(), labels);
+            }
+        }
+        return graphTraversal.sequentialPath(antlr.genericVisitor.parseStringVarargs(ctx.stringLiteralVarargs()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_sequentialPath_long_long_String(final GremlinParser.TraversalMethod_sequentialPath_long_long_StringContext ctx) {
+        final Object first = antlr.argumentVisitor.visitIntegerArgument(ctx.integerArgument(0));
+        final Object second = antlr.argumentVisitor.visitIntegerArgument(ctx.integerArgument(1));
+        final String[] tail = antlr.genericVisitor.parseStringVarargs(ctx.stringLiteralVarargs());
+        if (first instanceof String) {
+            final String[] labels = new String[2 + tail.length];
+            labels[0] = (String) first;
+            labels[1] = (String) second;
+            System.arraycopy(tail, 0, labels, 2, tail.length);
+            return graphTraversal.sequentialPath(labels);
+        }
+        return graphTraversal.sequentialPath(((Number) first).longValue(), ((Number) second).longValue(), tail);
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_pairwiseContinuousPath_String(final GremlinParser.TraversalMethod_pairwiseContinuousPath_StringContext ctx) {
+        if (ctx.stringLiteralVarargs() != null
+                && ctx.stringLiteralVarargs().stringNullableArgument() != null
+                && !ctx.stringLiteralVarargs().stringNullableArgument().isEmpty()
+                && ctx.stringLiteralVarargs().stringNullableArgument(0).variable() != null) {
+            final Object first = antlr.argumentVisitor.visitVariable(ctx.stringLiteralVarargs().stringNullableArgument(0).variable());
+            if (first instanceof Boolean) {
+                final int total = ctx.stringLiteralVarargs().stringNullableArgument().size();
+                final String[] labels = new String[total - 1];
+                for (int i = 1; i < total; i++) {
+                    labels[i - 1] = antlr.argumentVisitor.parseString(ctx.stringLiteralVarargs().stringNullableArgument(i));
+                }
+                return graphTraversal.pairwiseContinuousPath((Boolean) first, labels);
+            }
+        }
+        return graphTraversal.pairwiseContinuousPath(antlr.genericVisitor.parseStringVarargs(ctx.stringLiteralVarargs()));
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_pairwiseContinuousPath_boolean_String(final GremlinParser.TraversalMethod_pairwiseContinuousPath_boolean_StringContext ctx) {
+        final Object first = antlr.argumentVisitor.visitBooleanArgument(ctx.booleanArgument());
+        final String[] tail = antlr.genericVisitor.parseStringVarargs(ctx.stringLiteralVarargs());
+        if (first instanceof String) {
+            final String[] labels = new String[1 + tail.length];
+            labels[0] = (String) first;
+            System.arraycopy(tail, 0, labels, 1, tail.length);
+            return graphTraversal.pairwiseContinuousPath(labels);
+        }
+        return graphTraversal.pairwiseContinuousPath((Boolean) first, tail);
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalPageRank(final GremlinParser.TraversalMethod_temporalPageRankContext ctx) {
+        return graphTraversal.temporalPageRank();
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_tbfs_Target_Object(final GremlinParser.TraversalMethod_tbfs_Target_ObjectContext ctx) {
+        final TemporalPathTarget target = antlr.argumentVisitor.parseTemporalPathTarget(ctx.traversalTemporalPathTargetArgument());
+        final Object initialTime = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument());
+        if (initialTime instanceof Date) {
+            return graphTraversal.tbfs(target, (Date) initialTime);
+        } else if (initialTime instanceof Number) {
+            return graphTraversal.tbfs(target, ((Number) initialTime).longValue());
+        }
+        throw new GremlinParserException("tbfs() initialTime must be a Number or Date");
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_tbfs_Object_Target_Direction_String(final GremlinParser.TraversalMethod_tbfs_Object_Target_Direction_StringContext ctx) {
+        final Object initialTime = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument());
+        final TemporalPathTarget target = antlr.argumentVisitor.parseTemporalPathTarget(ctx.traversalTemporalPathTargetArgument());
+        final Direction direction = antlr.argumentVisitor.parseDirection(ctx.traversalDirectionArgument());
+        final String[] labels = antlr.genericVisitor.parseStringVarargs(ctx.stringLiteralVarargs());
+        if (initialTime instanceof Date) {
+            return graphTraversal.tbfs((Date) initialTime, target, direction, labels);
+        } else if (initialTime instanceof Number) {
+            return graphTraversal.tbfs(((Number) initialTime).longValue(), target, direction, labels);
+        }
+        throw new GremlinParserException("tbfs() initialTime must be a Number or Date");
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalShortestPath_Empty(final GremlinParser.TraversalMethod_temporalShortestPath_EmptyContext ctx) {
+        return graphTraversal.temporalShortestPath();
+    }
+
+    @Override
+    public GraphTraversal visitTraversalMethod_temporalShortestPath_Target_Object(final GremlinParser.TraversalMethod_temporalShortestPath_Target_ObjectContext ctx) {
+        final TemporalPathTarget target = antlr.argumentVisitor.parseTemporalPathTarget(ctx.traversalTemporalPathTargetArgument());
+        final Object initialTime = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument());
+        if (initialTime instanceof Date) {
+            return graphTraversal.temporalShortestPath(target, (Date) initialTime);
+        } else if (initialTime instanceof Number) {
+            return graphTraversal.temporalShortestPath(target, ((Number) initialTime).longValue());
+        }
+        throw new GremlinParserException("temporalShortestPath() initialTime must be a Number or Date");
     }
 
 

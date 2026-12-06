@@ -21,12 +21,18 @@ package org.apache.tinkerpop.gremlin.language.grammar;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
 import org.apache.commons.text.StringEscapeUtils;
+import org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget;
 import org.apache.tinkerpop.gremlin.process.traversal.Merge;
 import org.apache.tinkerpop.gremlin.process.traversal.Pick;
+import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
 import org.apache.tinkerpop.gremlin.process.traversal.Traversal;
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategy;
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.util.DatetimeHelper;
 
 import java.math.BigDecimal;
@@ -555,6 +561,170 @@ public class GenericLiteralVisitor extends DefaultGremlinBaseVisitor<Object> {
     @Override
     public Object visitTraversalPick(final GremlinParser.TraversalPickContext ctx) {
         return TraversalEnumParser.parseTraversalEnumFromContext(Pick.class, ctx);
+    }
+
+    @Override
+    public Object visitTraversalDropMode(final GremlinParser.TraversalDropModeContext ctx) {
+        return TraversalEnumParser.parseTraversalEnumFromContext(Lifetime.DropMode.class, ctx);
+    }
+
+    @Override
+    public Object visitTraversalLifetimeMode(final GremlinParser.TraversalLifetimeModeContext ctx) {
+        return TraversalEnumParser.parseTraversalEnumFromContext(LifetimeStep.LifetimeMode.class, ctx);
+    }
+
+    @Override
+    public Object visitTraversalTemporalPathTarget(final GremlinParser.TraversalTemporalPathTargetContext ctx) {
+        return TraversalEnumParser.parseTraversalEnumFromContext(TemporalPathTarget.class, ctx);
+    }
+
+    @Override
+    public Object visitTraversalTemporal(final GremlinParser.TraversalTemporalContext ctx) {
+        return TraversalEnumParser.parseTraversalEnumFromContext(Temporal.class, ctx);
+    }
+
+    @Override
+    public Object visitTraversalTemporalQuantifier(final GremlinParser.TraversalTemporalQuantifierContext ctx) {
+        return TraversalEnumParser.parseTraversalEnumFromContext(Temporal.Quantifier.class, ctx);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Object visitTemporalLifetimeLiteral(final GremlinParser.TemporalLifetimeLiteralContext ctx) {
+        final String head = ctx.getChild(0).getText();
+        switch (head) {
+            case "Lifetime.UNBOUNDED":
+                return Lifetime.UNBOUNDED;
+            case "Lifetime.EMPTY":
+            case "Lifetime.empty":
+                return Lifetime.empty();
+            case "Lifetime.fromTemporalIntervals":
+                return Lifetime.fromTemporalIntervals(antlr.argumentVisitor.parseString(ctx.stringArgument()));
+            case "Lifetime.from":
+                if (ctx.genericLiteralArgument().size() == 1) {
+                    final Object arg = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+                    if (arg instanceof List) {
+                        return Lifetime.from((List<Lifetime.Interval>) arg);
+                    }
+                    throw new GremlinParserException("Lifetime.from() with 1 argument requires a List of Lifetime.Interval");
+                } else {
+                    return Lifetime.from(
+                            antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0)),
+                            antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1)));
+                }
+            default:
+                throw new GremlinParserException("Unrecognized Lifetime literal: " + ctx.getText());
+        }
+    }
+
+    @Override
+    public Object visitTemporalIntervalLiteral(final GremlinParser.TemporalIntervalLiteralContext ctx) {
+        final Object a = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+        final Object b = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1));
+        if (a instanceof Date && b instanceof Date) {
+            return new Lifetime.Interval((Date) a, (Date) b);
+        } else if (a instanceof Number && b instanceof Number) {
+            return new Lifetime.Interval(((Number) a).longValue(), ((Number) b).longValue());
+        } else {
+            final Lifetime lt = Lifetime.from(a, b);
+            return new Lifetime.Interval(lt.getStartMillis(), lt.getEndMillis());
+        }
+    }
+
+    @Override
+    public Object visitGeneralizedRelationLiteral(final GremlinParser.GeneralizedRelationLiteralContext ctx) {
+        if (ctx.getChildCount() == 1) {
+            switch (ctx.getText()) {
+                case "GeneralizedRelation.POINT_BEFORE": return GeneralizedRelation.POINT_BEFORE;
+                case "GeneralizedRelation.POINT_BEGINS": return GeneralizedRelation.POINT_BEGINS;
+                case "GeneralizedRelation.POINT_DURING": return GeneralizedRelation.POINT_DURING;
+                case "GeneralizedRelation.POINT_ENDS": return GeneralizedRelation.POINT_ENDS;
+                case "GeneralizedRelation.POINT_AFTER": return GeneralizedRelation.POINT_AFTER;
+                case "GeneralizedRelation.INTERVAL_BEFORE": return GeneralizedRelation.INTERVAL_BEFORE;
+                case "GeneralizedRelation.INTERVAL_ENDED_BY": return GeneralizedRelation.INTERVAL_ENDED_BY;
+                case "GeneralizedRelation.INTERVAL_CONTAINS": return GeneralizedRelation.INTERVAL_CONTAINS;
+                case "GeneralizedRelation.INTERVAL_BEGUN_BY": return GeneralizedRelation.INTERVAL_BEGUN_BY;
+                case "GeneralizedRelation.INTERVAL_AFTER": return GeneralizedRelation.INTERVAL_AFTER;
+                case "GeneralizedRelation.ALLEN_PRECEDES": return GeneralizedRelation.ALLEN_PRECEDES;
+                case "GeneralizedRelation.ALLEN_MEETS": return GeneralizedRelation.ALLEN_MEETS;
+                case "GeneralizedRelation.ALLEN_OVERLAPS": return GeneralizedRelation.ALLEN_OVERLAPS;
+                case "GeneralizedRelation.ALLEN_FINISHED_BY": return GeneralizedRelation.ALLEN_FINISHED_BY;
+                case "GeneralizedRelation.ALLEN_CONTAINS": return GeneralizedRelation.ALLEN_CONTAINS;
+                case "GeneralizedRelation.ALLEN_STARTS": return GeneralizedRelation.ALLEN_STARTS;
+                case "GeneralizedRelation.ALLEN_EQUALS": return GeneralizedRelation.ALLEN_EQUALS;
+                case "GeneralizedRelation.ALLEN_STARTED_BY": return GeneralizedRelation.ALLEN_STARTED_BY;
+                case "GeneralizedRelation.ALLEN_DURING": return GeneralizedRelation.ALLEN_DURING;
+                case "GeneralizedRelation.ALLEN_FINISHES": return GeneralizedRelation.ALLEN_FINISHES;
+                case "GeneralizedRelation.ALLEN_OVERLAPPED_BY": return GeneralizedRelation.ALLEN_OVERLAPPED_BY;
+                case "GeneralizedRelation.ALLEN_MET_BY": return GeneralizedRelation.ALLEN_MET_BY;
+                case "GeneralizedRelation.ALLEN_SUCCEEDS": return GeneralizedRelation.ALLEN_SUCCEEDS;
+                default:
+                    throw new GremlinParserException("Unrecognized GeneralizedRelation constant: " + ctx.getText());
+            }
+        }
+        final String first = ctx.getChild(0).getText();
+        final List<GremlinParser.IntegerArgumentContext> intArgs = ctx.integerArgument();
+        if ("new".equals(first)) {
+            final int p = antlr.argumentVisitor.parseNumber(intArgs.get(0)).intValue();
+            final int q = antlr.argumentVisitor.parseNumber(intArgs.get(1)).intValue();
+            final int[] zones = new int[intArgs.size() - 2];
+            for (int i = 2; i < intArgs.size(); i++) {
+                zones[i - 2] = antlr.argumentVisitor.parseNumber(intArgs.get(i)).intValue();
+            }
+            return new GeneralizedRelation(p, q, zones);
+        } else if ("GeneralizedRelation.of".equals(first)) {
+            final int q = antlr.argumentVisitor.parseNumber(intArgs.get(0)).intValue();
+            final int[] zones = new int[intArgs.size() - 1];
+            for (int i = 1; i < intArgs.size(); i++) {
+                zones[i - 1] = antlr.argumentVisitor.parseNumber(intArgs.get(i)).intValue();
+            }
+            return GeneralizedRelation.of(q, zones);
+        } else if ("GeneralizedRelation.identity".equals(first)) {
+            final int p = antlr.argumentVisitor.parseNumber(intArgs.get(0)).intValue();
+            return GeneralizedRelation.identity(p);
+        }
+        throw new GremlinParserException("Unrecognized GeneralizedRelation literal: " + ctx.getText());
+    }
+
+    @Override
+    public Object visitGeneralizedIntervalRelationLiteral(final GremlinParser.GeneralizedIntervalRelationLiteralContext ctx) {
+        if (ctx.getChildCount() == 1) {
+            switch (ctx.getText()) {
+                case "GeneralizedIntervalRelation.ALLEN_ALL": return GeneralizedIntervalRelation.ALLEN_ALL;
+                case "GeneralizedIntervalRelation.ALLEN_EMPTY": return GeneralizedIntervalRelation.ALLEN_EMPTY;
+                case "GeneralizedIntervalRelation.ALLEN_INTERSECTS": return GeneralizedIntervalRelation.ALLEN_INTERSECTS;
+                case "GeneralizedIntervalRelation.ALLEN_PRECEDES_OR_MEETS": return GeneralizedIntervalRelation.ALLEN_PRECEDES_OR_MEETS;
+                case "GeneralizedIntervalRelation.ALLEN_SUCCEEDS_OR_MET_BY": return GeneralizedIntervalRelation.ALLEN_SUCCEEDS_OR_MET_BY;
+                case "GeneralizedIntervalRelation.ALLEN_ENCLOSED_BY": return GeneralizedIntervalRelation.ALLEN_ENCLOSED_BY;
+                case "GeneralizedIntervalRelation.ALLEN_ENCLOSES": return GeneralizedIntervalRelation.ALLEN_ENCLOSES;
+                default:
+                    throw new GremlinParserException("Unrecognized GeneralizedIntervalRelation constant: " + ctx.getText());
+            }
+        }
+        final String first = ctx.getChild(0).getText();
+        if ("new".equals(first)) {
+            final Object lower = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+            final Object upper = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1));
+            if (!(lower instanceof GeneralizedRelation) || !(upper instanceof GeneralizedRelation)) {
+                throw new GremlinParserException("GeneralizedIntervalRelation bounds must be GeneralizedRelation instances");
+            }
+            return new GeneralizedIntervalRelation((GeneralizedRelation) lower, (GeneralizedRelation) upper);
+        } else if ("GeneralizedIntervalRelation.empty".equals(first)) {
+            return GeneralizedIntervalRelation.empty(
+                    antlr.argumentVisitor.parseNumber(ctx.integerArgument(0)).intValue(),
+                    antlr.argumentVisitor.parseNumber(ctx.integerArgument(1)).intValue());
+        } else if ("GeneralizedIntervalRelation.universal".equals(first)) {
+            return GeneralizedIntervalRelation.universal(
+                    antlr.argumentVisitor.parseNumber(ctx.integerArgument(0)).intValue(),
+                    antlr.argumentVisitor.parseNumber(ctx.integerArgument(1)).intValue());
+        } else if ("GeneralizedIntervalRelation.singleton".equals(first)) {
+            final Object rel = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+            if (!(rel instanceof GeneralizedRelation)) {
+                throw new GremlinParserException("GeneralizedIntervalRelation.singleton() requires a GeneralizedRelation");
+            }
+            return GeneralizedIntervalRelation.singleton((GeneralizedRelation) rel);
+        }
+        throw new GremlinParserException("Unrecognized GeneralizedIntervalRelation literal: " + ctx.getText());
     }
 
     @Override

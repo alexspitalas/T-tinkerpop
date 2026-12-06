@@ -301,7 +301,10 @@ List<Vertex> strictBefore = g.V().hasLabel("Task")
     .temporalBefore(projectVertex)                        // ALL: entire lifetime of Task ends before projectVertex starts
     .toList();
 List<Vertex> anySubIntervalBefore = g.V().hasLabel("Task")
-    .temporalBefore(projectVertex).with(Temporal.ANY)     // ANY: at least one sub-interval of Task precedes one of projectVertex
+    .temporalBefore(projectVertex).with(Temporal.ANY)     // ANY shorthand: at least one sub-interval of Task precedes one of projectVertex
+    .toList();
+List<Vertex> anySubIntervalExplicit = g.V().hasLabel("Task")
+    .temporalBefore(projectVertex).with(TemporalOptions.quantifier, Temporal.Quantifier.ANY) // Explicit quantifier option (portable across GLVs)
     .toList();
 List<Vertex> anyViaPredicate = g.V().hasLabel("Task")
     .where(TemporalP.precedes(projectVertex).any())       // ANY via TemporalP.any()
@@ -622,9 +625,11 @@ T-Gremlin supports time-respecting shortest path discovery for `EARLIEST_ARRIVAL
   `EARLIEST_DEPARTURE`) and `Direction.IN` for backward targets (`LATEST_DEPARTURE`, `LATEST_ARRIVAL`); the 4-argument
   forms `tbfs(initialTime, target, direction, edgeLabels...)` allow explicit direction and edge-label filtering.
 - **OLAP (`temporalShortestPath()`)**: Runs `TemporalShortestPathVertexProgram` on `GraphComputer` (`g.withComputer()`)
-  and emits `Path` results. It accepts `.with(...)` configuration options (`target` / `TARGET_VERTEX_FILTER`,
-  `edges` / `EDGE_TRAVERSAL`, `maxDistance` / `MAX_DISTANCE` for hop limits,
-  `includeEdges` / `INCLUDE_EDGES`, `TARGET`, and `INITIAL_TIME`).
+  and emits `Path` results. It accepts `.with(...)` configuration options via `TemporalShortestPath.*` (or the
+  underlying `TemporalShortestPathVertexProgram.*` / `ShortestPath.*` keys): `TemporalShortestPath.target` (`TARGET`),
+  `TemporalShortestPath.initialTime` (`INITIAL_TIME`), `TemporalShortestPath.targetVertexFilter` (`TARGET_VERTEX_FILTER`),
+  `TemporalShortestPath.edges` / `TemporalShortestPath.edgeTraversal` (`EDGE_TRAVERSAL`),
+  `TemporalShortestPath.maxDistance` (`MAX_DISTANCE`), and `TemporalShortestPath.includeEdges` (`INCLUDE_EDGES`).
 
 See xref:the-traversal.asciidoc#tbfs-step[TBFS step] and xref:the-traversal.asciidoc#temporalshortestpath-step[TemporalShortestPath step] in `the-traversal.asciidoc`
 for full option tables and examples.

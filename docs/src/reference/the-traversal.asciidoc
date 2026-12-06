@@ -4427,12 +4427,12 @@ It is configurable using the `with()`-modulator.
 [width="100%",cols="3,3,15,5",options="header"]
 |=========================================================
 | Key | Type | Description | Default
-| `target` / `ShortestPath.target` / `TemporalShortestPathVertexProgram.TARGET_VERTEX_FILTER` | `Traversal` | Sets a filter traversal for the end vertices. | all vertices (`+__.identity()+`)
-| `TemporalShortestPathVertexProgram.TARGET` | `TemporalPathTarget` or `String` | Specifies the temporal constraint strategy (`EARLIEST_ARRIVAL`, `EARLIEST_DEPARTURE`, `LATEST_ARRIVAL`, `LATEST_DEPARTURE`). | `EARLIEST_ARRIVAL`
-| `TemporalShortestPathVertexProgram.INITIAL_TIME` | `Long`, `Date`, `Instant`, or ISO `String` | The initial time `T0` from which to start the temporal traversal (epoch milliseconds or parseable temporal value). | `0`
-| `edges` / `ShortestPath.edges` / `TemporalShortestPathVertexProgram.EDGE_TRAVERSAL` | `Traversal` or `Direction` | Sets a `Traversal` or `Direction` that emits the edges to traverse. | `Direction.BOTH` (`+__.bothE()+`)
-| `maxDistance` / `ShortestPath.maxDistance` / `TemporalShortestPathVertexProgram.MAX_DISTANCE` | `Number` | Maximum allowed path length in hops. | unlimited
-| `includeEdges` / `ShortestPath.includeEdges` / `TemporalShortestPathVertexProgram.INCLUDE_EDGES` | `Boolean` | Whether to include edges in the result or not. | `false`
+| `target` / `ShortestPath.target` / `TemporalShortestPath.targetVertexFilter` / `TemporalShortestPathVertexProgram.TARGET_VERTEX_FILTER` | `Traversal` | Sets a filter traversal for the end vertices. | all vertices (`+__.identity()+`)
+| `TemporalShortestPath.target` / `TemporalShortestPathVertexProgram.TARGET` | `TemporalPathTarget` or `String` | Specifies the temporal constraint strategy (`EARLIEST_ARRIVAL`, `EARLIEST_DEPARTURE`, `LATEST_ARRIVAL`, `LATEST_DEPARTURE`). | `EARLIEST_ARRIVAL`
+| `TemporalShortestPath.initialTime` / `TemporalShortestPathVertexProgram.INITIAL_TIME` | `Long`, `Date`, `Instant`, or ISO `String` | The initial time `T0` from which to start the temporal traversal (epoch milliseconds or parseable temporal value). | `Lifetime.MIN_MILLIS` (forward targets) / `Lifetime.MAX_MILLIS` (backward targets)
+| `edges` / `ShortestPath.edges` / `TemporalShortestPath.edges` / `TemporalShortestPath.edgeTraversal` / `TemporalShortestPathVertexProgram.EDGE_TRAVERSAL` | `Traversal` or `Direction` | Sets a `Traversal` or `Direction` that emits the edges to traverse. | `Direction.OUT` (`+__.toE(Direction.OUT)+`) for forward targets; `Direction.IN` (`+__.toE(Direction.IN)+`) for backward targets
+| `maxDistance` / `ShortestPath.maxDistance` / `TemporalShortestPath.maxDistance` / `TemporalShortestPathVertexProgram.MAX_DISTANCE` | `Number` | Maximum allowed path length in hops. | unlimited
+| `includeEdges` / `ShortestPath.includeEdges` / `TemporalShortestPath.includeEdges` / `TemporalShortestPathVertexProgram.INCLUDE_EDGES` | `Boolean` | Whether to include edges in the result or not. | `false`
 |=========================================================
 
 [source,groovy]
@@ -4441,8 +4441,8 @@ g = g.withComputer()
 // Find Earliest Arrival paths from Marko departing after time 1000
 g.V().has('name','marko').
     temporalShortestPath().
-      with(TemporalShortestPathVertexProgram.INITIAL_TIME, 1000L).
-      with(TemporalShortestPathVertexProgram.TARGET, 'EARLIEST_ARRIVAL')
+      with(TemporalShortestPath.initialTime, 1000L).
+      with(TemporalShortestPath.target, TemporalPathTarget.EARLIEST_ARRIVAL)
 
 // Pre-filtering with window(): 
 // TemporalGraphViewStrategy automatically pushes the window to GraphComputer and clips multi-interval edges

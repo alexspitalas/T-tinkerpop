@@ -20,7 +20,11 @@ package org.apache.tinkerpop.gremlin.language.grammar;
 
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.apache.tinkerpop.gremlin.process.traversal.P;
+import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
+import org.apache.tinkerpop.gremlin.process.traversal.TemporalP;
 import org.apache.tinkerpop.gremlin.process.traversal.TextP;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
 
 import java.util.Collection;
 import java.util.List;
@@ -43,9 +47,31 @@ public class TraversalPredicateVisitor extends DefaultGremlinBaseVisitor<P> {
             case 1:
                 // handle simple predicate
                 return visitChildren(ctx);
-            case 5:
-                // handle negate
-                return visit(ctx.getChild(0)).negate();
+            case 5: {
+                final String modifier = ctx.getChild(2).getText();
+                final P predicate = visit(ctx.getChild(0));
+                switch (modifier) {
+                    case "negate":
+                        return predicate.negate();
+                    case "any":
+                        if (!(predicate instanceof TemporalP)) {
+                            throw new GremlinParserException("any() modifier is only supported on TemporalP predicates");
+                        }
+                        return ((TemporalP) predicate).any();
+                    case "all":
+                        if (!(predicate instanceof TemporalP)) {
+                            throw new GremlinParserException("all() modifier is only supported on TemporalP predicates");
+                        }
+                        return ((TemporalP) predicate).all();
+                    case "transpose":
+                        if (!(predicate instanceof TemporalP)) {
+                            throw new GremlinParserException("transpose() modifier is only supported on TemporalP predicates");
+                        }
+                        return ((TemporalP) predicate).transpose();
+                    default:
+                        throw new GremlinParserException("Unrecognized predicate modifier: " + modifier);
+                }
+            }
             case 6:
                 final int childIndexOfParameterOperator = 2;
                 final int childIndexOfCaller = 0;
@@ -228,6 +254,177 @@ public class TraversalPredicateVisitor extends DefaultGremlinBaseVisitor<P> {
     @Override
     public P visitTraversalPredicate_notRegex(final GremlinParser.TraversalPredicate_notRegexContext ctx) {
         return TextP.notRegex((String) antlr.argumentVisitor.visitStringArgument(ctx.stringArgument()));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalIntersects(final GremlinParser.TraversalPredicate_temporalIntersectsContext ctx) {
+        return TemporalP.intersects(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalDisjoint(final GremlinParser.TraversalPredicate_temporalDisjointContext ctx) {
+        return TemporalP.disjoint(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalOverlaps(final GremlinParser.TraversalPredicate_temporalOverlapsContext ctx) {
+        return TemporalP.overlaps(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalPrecedes(final GremlinParser.TraversalPredicate_temporalPrecedesContext ctx) {
+        return TemporalP.precedes(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalSucceeds(final GremlinParser.TraversalPredicate_temporalSucceedsContext ctx) {
+        return TemporalP.succeeds(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalOverlappedBy(final GremlinParser.TraversalPredicate_temporalOverlappedByContext ctx) {
+        return TemporalP.overlappedBy(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalMeets(final GremlinParser.TraversalPredicate_temporalMeetsContext ctx) {
+        return TemporalP.meets(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalMetBy(final GremlinParser.TraversalPredicate_temporalMetByContext ctx) {
+        return TemporalP.metBy(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalDuring(final GremlinParser.TraversalPredicate_temporalDuringContext ctx) {
+        return TemporalP.during(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalContains(final GremlinParser.TraversalPredicate_temporalContainsContext ctx) {
+        return TemporalP.contains(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalEq(final GremlinParser.TraversalPredicate_temporalEqContext ctx) {
+        return TemporalP.eq(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalStarts(final GremlinParser.TraversalPredicate_temporalStartsContext ctx) {
+        return TemporalP.starts(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalStartedBy(final GremlinParser.TraversalPredicate_temporalStartedByContext ctx) {
+        return TemporalP.startedBy(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalFinishes(final GremlinParser.TraversalPredicate_temporalFinishesContext ctx) {
+        return TemporalP.finishes(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalFinishedBy(final GremlinParser.TraversalPredicate_temporalFinishedByContext ctx) {
+        return TemporalP.finishedBy(getSingleGenericLiteralArgument(ctx));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalBetween(final GremlinParser.TraversalPredicate_temporalBetweenContext ctx) {
+        final Temporal lower = antlr.argumentVisitor.parseTemporal(ctx.traversalTemporalArgument(0));
+        final Temporal upper = antlr.argumentVisitor.parseTemporal(ctx.traversalTemporalArgument(1));
+        final Object value = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument());
+        return TemporalP.between(lower, upper, value);
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalGeneralized(final GremlinParser.TraversalPredicate_temporalGeneralizedContext ctx) {
+        final Object target = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+        if (ctx.genericLiteralArgument().size() == 1) {
+            return TemporalP.generalized(target);
+        }
+        final Object spec = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1));
+        if (spec instanceof GeneralizedRelation) {
+            return TemporalP.generalized(target, (GeneralizedRelation) spec);
+        } else if (spec instanceof GeneralizedIntervalRelation) {
+            return TemporalP.generalized(target, (GeneralizedIntervalRelation) spec);
+        }
+        throw new GremlinParserException("TemporalP.generalized() 2nd argument must be GeneralizedRelation or GeneralizedIntervalRelation");
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalAnyGeneralized(final GremlinParser.TraversalPredicate_temporalAnyGeneralizedContext ctx) {
+        final Object target = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+        if (ctx.genericLiteralArgument().size() == 1) {
+            return TemporalP.anyGeneralized(target);
+        }
+        final Object spec = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1));
+        if (spec instanceof GeneralizedRelation) {
+            return TemporalP.anyGeneralized(target, (GeneralizedRelation) spec);
+        } else if (spec instanceof GeneralizedIntervalRelation) {
+            return TemporalP.anyGeneralized(target, (GeneralizedIntervalRelation) spec);
+        }
+        throw new GremlinParserException("TemporalP.anyGeneralized() 2nd argument must be GeneralizedRelation or GeneralizedIntervalRelation");
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalNotGeneralized(final GremlinParser.TraversalPredicate_temporalNotGeneralizedContext ctx) {
+        final Object target = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+        if (ctx.genericLiteralArgument().size() == 1) {
+            return TemporalP.notGeneralized(target);
+        }
+        final Object spec = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1));
+        if (spec instanceof GeneralizedRelation) {
+            return TemporalP.notGeneralized(target, (GeneralizedRelation) spec);
+        } else if (spec instanceof GeneralizedIntervalRelation) {
+            return TemporalP.notGeneralized(target, (GeneralizedIntervalRelation) spec);
+        }
+        throw new GremlinParserException("TemporalP.notGeneralized() 2nd argument must be GeneralizedRelation or GeneralizedIntervalRelation");
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalNotAnyGeneralized(final GremlinParser.TraversalPredicate_temporalNotAnyGeneralizedContext ctx) {
+        final Object target = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
+        if (ctx.genericLiteralArgument().size() == 1) {
+            return TemporalP.notAnyGeneralized(target);
+        }
+        final Object spec = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(1));
+        if (spec instanceof GeneralizedRelation) {
+            return TemporalP.notAnyGeneralized(target, (GeneralizedRelation) spec);
+        } else if (spec instanceof GeneralizedIntervalRelation) {
+            return TemporalP.notAnyGeneralized(target, (GeneralizedIntervalRelation) spec);
+        }
+        throw new GremlinParserException("TemporalP.notAnyGeneralized() 2nd argument must be GeneralizedRelation or GeneralizedIntervalRelation");
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalAny(final GremlinParser.TraversalPredicate_temporalAnyContext ctx) {
+        return TemporalP.any(
+                antlr.argumentVisitor.parseTemporal(ctx.traversalTemporalArgument()),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalAll(final GremlinParser.TraversalPredicate_temporalAllContext ctx) {
+        return TemporalP.all(
+                antlr.argumentVisitor.parseTemporal(ctx.traversalTemporalArgument()),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalNot(final GremlinParser.TraversalPredicate_temporalNotContext ctx) {
+        return TemporalP.not(
+                antlr.argumentVisitor.parseTemporal(ctx.traversalTemporalArgument()),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
+    }
+
+    @Override
+    public P visitTraversalPredicate_temporalNotAny(final GremlinParser.TraversalPredicate_temporalNotAnyContext ctx) {
+        return TemporalP.notAny(
+                antlr.argumentVisitor.parseTemporal(ctx.traversalTemporalArgument()),
+                antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument()));
     }
 
     /**

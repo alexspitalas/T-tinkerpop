@@ -21,8 +21,11 @@ package org.apache.tinkerpop.gremlin.language.grammar;
 import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.PageRank;
 import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.PeerPressure;
 import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.ShortestPath;
+import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.TemporalShortestPath;
 import org.apache.tinkerpop.gremlin.process.traversal.IO;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversal;
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.TemporalPageRank;
+import org.apache.tinkerpop.gremlin.process.traversal.step.util.TemporalOptions;
 import org.apache.tinkerpop.gremlin.process.traversal.step.util.WithOptions;
 
 /**
@@ -224,5 +227,86 @@ public class WithOptionsVisitor extends DefaultGremlinBaseVisitor<Object> {
     @Override
     public Object visitIoOptionsConstants_graphml(final GremlinParser.IoOptionsConstants_graphmlContext ctx) {
         return IO.graphml;
+    }
+
+    @Override
+    public Object visitTemporalPageRankConstants(final GremlinParser.TemporalPageRankConstantsContext ctx) {
+        switch (ctx.getText()) {
+            case "TemporalPageRank.alpha":
+                return TemporalPageRank.alpha;
+            case "TemporalPageRank.beta":
+                return TemporalPageRank.beta;
+            case "TemporalPageRank.propertyName":
+                return TemporalPageRank.propertyName;
+            case "TemporalPageRank.normalize":
+                return TemporalPageRank.normalize;
+            case "TemporalPageRank.bucketMillis":
+                return TemporalPageRank.bucketMillis;
+            default:
+                throw new GremlinParserException("Unrecognized TemporalPageRank option: " + ctx.getText());
+        }
+    }
+
+    @Override
+    public Object visitTemporalShortestPathConstants(final GremlinParser.TemporalShortestPathConstantsContext ctx) {
+        switch (ctx.getText()) {
+            case "TemporalShortestPath.target":
+            case "TemporalShortestPathVertexProgram.TARGET":
+                return TemporalShortestPath.target;
+            case "TemporalShortestPath.initialTime":
+            case "TemporalShortestPathVertexProgram.INITIAL_TIME":
+                return TemporalShortestPath.initialTime;
+            case "TemporalShortestPath.targetVertexFilter":
+            case "TemporalShortestPathVertexProgram.TARGET_VERTEX_FILTER":
+                return TemporalShortestPath.targetVertexFilter;
+            case "TemporalShortestPath.edgeTraversal":
+            case "TemporalShortestPathVertexProgram.EDGE_TRAVERSAL":
+                return TemporalShortestPath.edgeTraversal;
+            case "TemporalShortestPath.edges":
+                return TemporalShortestPath.edges;
+            case "TemporalShortestPath.maxDistance":
+            case "TemporalShortestPathVertexProgram.MAX_DISTANCE":
+                return TemporalShortestPath.maxDistance;
+            case "TemporalShortestPath.includeEdges":
+            case "TemporalShortestPathVertexProgram.INCLUDE_EDGES":
+                return TemporalShortestPath.includeEdges;
+            default:
+                throw new GremlinParserException("Unrecognized TemporalShortestPath option: " + ctx.getText());
+        }
+    }
+
+    @Override
+    public Object visitTemporalOptionsKeys(final GremlinParser.TemporalOptionsKeysContext ctx) {
+        switch (ctx.getText()) {
+            case "TemporalOptions.quantifier":
+            case "Temporal.quantifier":
+                return TemporalOptions.quantifier;
+            case "TemporalOptions.ANY":
+            case "TemporalOptions.any":
+            case "Temporal.ANY":
+                return TemporalOptions.ANY;
+            case "TemporalOptions.ALL":
+            case "TemporalOptions.all":
+            case "Temporal.ALL":
+                return TemporalOptions.ALL;
+            default:
+                throw new GremlinParserException("Unrecognized TemporalOptions key: " + ctx.getText());
+        }
+    }
+
+    @Override
+    public Object visitTemporalOptionsValues(final GremlinParser.TemporalOptionsValuesContext ctx) {
+        switch (ctx.getText()) {
+            case "TemporalOptions.ANY":
+            case "TemporalOptions.any":
+            case "Temporal.ANY":
+                return TemporalOptions.ANY;
+            case "TemporalOptions.ALL":
+            case "TemporalOptions.all":
+            case "Temporal.ALL":
+                return TemporalOptions.ALL;
+            default:
+                throw new GremlinParserException("Unrecognized TemporalOptions value: " + ctx.getText());
+        }
     }
 }

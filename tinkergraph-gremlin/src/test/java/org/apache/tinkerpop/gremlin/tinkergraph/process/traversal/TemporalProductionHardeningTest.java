@@ -20,7 +20,11 @@ package org.apache.tinkerpop.gremlin.tinkergraph.process.traversal;
 
 import org.apache.tinkerpop.gremlin.process.computer.ComputerResult;
 import org.apache.tinkerpop.gremlin.process.computer.ranking.pagerank.TemporalPageRankVertexProgram;
+import org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget;
+import org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.TemporalShortestPath;
+import org.apache.tinkerpop.gremlin.process.traversal.Path;
 import org.apache.tinkerpop.gremlin.process.traversal.TemporalP;
+import org.apache.tinkerpop.gremlin.process.traversal.Traversal;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversal;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource;
 import org.apache.tinkerpop.gremlin.process.traversal.step.map.TemporalPageRank;
@@ -2196,6 +2200,82 @@ public class TemporalProductionHardeningTest {
                 new HashSet<>(snapIndexed.traversal().V().atTime(200L).values("name").toList()));
         snapUnindexed.tx().rollback();
         snapIndexed.tx().rollback();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void shouldExecuteTemporalGremlinLangQueriesEndToEndOnTinkerGraph() throws Exception {
+        final TinkerGraph graph = TinkerGraph.open();
+        final GraphTraversalSource g = graph.traversal();
+        final org.apache.tinkerpop.gremlin.jsr223.GremlinLangScriptEngine engine =
+                new org.apache.tinkerpop.gremlin.jsr223.GremlinLangScriptEngine();
+        final javax.script.Bindings bindings = new javax.script.SimpleBindings();
+        bindings.put("g", g);
+
+        // 1. Mutate lifetimes & intervals via gremlin-lang
+        ((Traversal<?, ?>) engine.eval(
+                "g.addV('person').property('name', 'a').lifetime(100L, 400L).addInterval(600L, 900L).dropInterval(200L, 300L, DropMode.SOFT).as('a')" +
+                ".addV('person').property('name', 'b').lifetime(100L, 900L).as('b')" +
+                ".addV('person').property('name', 'c').lifetime(100L, 900L).as('c')" +
+                ".addE('knows').from('a').to('b').lifetime(100L, 200L)" +
+                ".addE('knows').from('b').to('c').lifetime(300L, 500L)", bindings)).iterate();
+
+        // 2. Verify lifetime getter, atTime(), window(), Allen filter + Temporal.ANY, and TemporalP Ligozat predicates
+        final Lifetime aLt = (Lifetime) ((Traversal<?, ?>) engine.eval(
+                "g.V().has('name', 'a').getLifetime()", bindings)).next();
+        assertEquals(Lifetime.fromTemporalIntervals("100:200,300:400,600:900"), aLt);
+
+        final List<String> at150 = ((Traversal<?, String>) engine.eval(
+                "g.V().atTime(150L).values('name')", bindings)).toList();
+        assertEquals(new HashSet<>(Arrays.asList("a", "b", "c")), new HashSet<>(at150));
+
+        final List<String> at250 = ((Traversal<?, String>) engine.eval(
+                "g.V().atTime(250L).values('name')", bindings)).toList();
+        assertEquals(new HashSet<>(Arrays.asList("b", "c")), new HashSet<>(at250));
+
+        final List<String> anyBefore = ((Traversal<?, String>) engine.eval(
+                "g.V().temporalBefore(Lifetime.from(250L, 260L)).with(TemporalOptions.quantifier, Temporal.Quantifier.ANY).values('name')", bindings)).toList();
+        assertEquals(Collections.singletonList("a"), anyBefore);
+
+        final List<String> ligozatAnyMatch = ((Traversal<?, String>) engine.eval(
+                "g.V().has('name', 'a').as('a').V().has('name', 'b').where(TemporalP.between(Temporal.finishedBy, Temporal.startedBy, 'a').any()).values('name')", bindings)).toList();
+        assertEquals(Collections.singletonList("b"), ligozatAnyMatch);
+
+        final List<String> ligozatExactMatch = ((Traversal<?, String>) engine.eval(
+                "g.V().has('name', 'c').as('c').V().has('name', 'b').where(TemporalP.between(Temporal.finishedBy, Temporal.startedBy, 'c')).values('name')", bindings)).toList();
+        assertEquals(Collections.singletonList("b"), ligozatExactMatch);
+
+        // 3. Sequential path, TBFS, and TemporalPageRank via gremlin-lang
+        final List<String> seqReach = ((Traversal<?, String>) engine.eval(
+                "g.V().has('name', 'a').sequentialPath(50L, 200L, 'knows').sequentialPath(50L, 200L, 'knows').values('name')", bindings)).toList();
+        assertEquals(Collections.singletonList("c"), seqReach);
+
+        final Map<Vertex, Long> tbfsLang = (Map<Vertex, Long>) ((Traversal<?, ?>) engine.eval(
+                "g.V().has('name', 'a').tbfs(TemporalPathTarget.EARLIEST_ARRIVAL, 100L)", bindings)).next();
+        final Map<Vertex, Long> tbfsJava = g.V().has("name", "a").tbfs(TemporalPathTarget.EARLIEST_ARRIVAL, 100L).next();
+        assertEquals(tbfsJava, tbfsLang);
+
+        ((Traversal<?, ?>) engine.eval(
+                "g.V().temporalPageRank().with(TemporalPageRank.alpha, 0.85d).with(TemporalPageRank.beta, 0.5d).with(TemporalPageRank.propertyName, 'langPr')", bindings)).iterate();
+        final Map<String, Double> prLang = collectRanks(g.V(), "langPr");
+        g.V().temporalPageRank().with(TemporalPageRank.alpha, 0.85d).with(TemporalPageRank.beta, 0.5d).with(TemporalPageRank.propertyName, "javaPr").iterate();
+        final Map<String, Double> prJava = collectRanks(g.V(), "javaPr");
+        assertEquals(prJava.keySet(), prLang.keySet());
+        for (final String k : prJava.keySet()) {
+            assertEquals(prJava.get(k), prLang.get(k), 1e-9);
+        }
+
+        // 4. OLAP temporalShortestPath via gremlin-lang against GraphComputer
+        final javax.script.Bindings olapBindings = new javax.script.SimpleBindings();
+        olapBindings.put("g", graph.traversal().withComputer());
+        final List<Path> olapLang = ((Traversal<?, Path>) engine.eval(
+                "g.V().has('name', 'a').temporalShortestPath().with(TemporalShortestPath.target, TemporalPathTarget.EARLIEST_ARRIVAL).with(TemporalShortestPath.initialTime, 100L)", olapBindings)).toList();
+        final List<Path> olapJava = graph.traversal().withComputer().V().has("name", "a")
+                .temporalShortestPath()
+                .with(TemporalShortestPath.target, TemporalPathTarget.EARLIEST_ARRIVAL)
+                .with(TemporalShortestPath.initialTime, 100L)
+                .toList();
+        assertEquals(olapJava.size(), olapLang.size());
     }
 
     private static Map<String, Double> collectRanks(final GraphTraversal<Vertex, Vertex> traversal, final String prop) {
