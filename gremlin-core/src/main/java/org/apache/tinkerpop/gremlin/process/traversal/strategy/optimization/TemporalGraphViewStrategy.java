@@ -128,7 +128,7 @@ public final class TemporalGraphViewStrategy
 
         if (isComputerTraversal) {
             if (hasTemporalViewStep) {
-                rewriteVertexMoves(traversal, null);
+                rewriteVertexMoves(traversal, WindowState.UNWINDOWED);
             }
             return;
         }
@@ -147,7 +147,7 @@ public final class TemporalGraphViewStrategy
         }
 
         if (hasTemporalViewStep) {
-            rewriteVertexMoves(traversal, null);
+            rewriteVertexMoves(traversal, WindowState.UNWINDOWED);
         }
 
         // Track active temporal bounds in traversal order across top-level steps and TraversalVertexProgramStep children,
@@ -161,7 +161,7 @@ public final class TemporalGraphViewStrategy
                 state = state.withWindow(((WindowStep<?>) step).getWindow());
             } else if (step instanceof AtTimeStep) {
                 state = state.withAtTime(((AtTimeStep<?>) step).getInstant());
-            } else if (step instanceof UnionStep || step instanceof CoalesceStep) {
+            } else if (isBranchOrLoopStep(step)) {
                 state = advanceBranchState((TraversalParent) step, state);
             } else if (step instanceof TraversalVertexProgramStep) {
                 final TraversalVertexProgramStep tvpStep = (TraversalVertexProgramStep) step;
@@ -170,19 +170,26 @@ public final class TemporalGraphViewStrategy
                 for (final Traversal.Admin<?, ?> child : tvpStep.getGlobalChildren()) {
                     state = advanceWindowState(child, state);
                 }
-                if (inherited.activeWindow != null) {
+                if (inherited.heterogeneous) {
+                    for (final Traversal.Admin<?, ?> child : tvpStep.getGlobalChildren()) {
+                        rewriteVertexMoves(child, inherited);
+                    }
+                } else if (inherited.activeWindow != null) {
                     if (!hasMidGraphStep) {
                         tvpStep.setComputer(applyTemporalFilterToComputer(
                                 tvpStep.getComputer(), inherited.activeWindow, inherited.singleAtTimeInstant));
                     }
                     for (final Traversal.Admin<?, ?> child : tvpStep.getGlobalChildren()) {
-                        rewriteVertexMoves(child, inherited.activeWindow);
+                        rewriteVertexMoves(child, inherited);
                     }
                 }
             } else if (step instanceof VertexProgramStep) {
                 final VertexProgramStep vpStep = (VertexProgramStep) step;
                 if (vpStep.isPrecededByMidTraversalGraphStep()) {
                     state = WindowState.UNWINDOWED;
+                }
+                if (state.heterogeneous) {
+                    throw heterogeneousOlapException(vpStep);
                 }
                 if (state.activeWindow != null) {
                     vpStep.setComputer(applyTemporalFilterToComputer(
@@ -197,29 +204,58 @@ public final class TemporalGraphViewStrategy
         }
     }
 
+    private static UnsupportedOperationException heterogeneousOlapException(final Step<?, ?> step) {
+        return new UnsupportedOperationException(
+                "Heterogeneous post-branch temporal scopes cannot feed shared OLAP step '" +
+                        step.getClass().getSimpleName() + "' under GraphComputer because StarGraph partitioning " +
+                        "strips per-traverser decorators. Move downstream navigation or algorithm steps inside " +
+                        "each branch to preserve exact per-branch temporal semantics.");
+    }
+
+    private static boolean isBranchOrLoopStep(final Step<?, ?> step) {
+        return step instanceof UnionStep || step instanceof CoalesceStep
+                || step instanceof OptionalStep || step instanceof BranchStep
+                || step instanceof RepeatStep;
+    }
+
     private static final class WindowState {
-        static final WindowState UNWINDOWED = new WindowState(null, 0, null);
+        static final WindowState UNWINDOWED = new WindowState(null, 0, null, false);
+        static final WindowState HETEROGENEOUS = new WindowState(null, 0, null, true);
 
         final Lifetime activeWindow;
         final int temporalStepCount;
         final Date singleAtTimeInstant;
+        final boolean heterogeneous;
 
-        WindowState(final Lifetime activeWindow, final int temporalStepCount, final Date singleAtTimeInstant) {
+        WindowState(final Lifetime activeWindow, final int temporalStepCount,
+                    final Date singleAtTimeInstant, final boolean heterogeneous) {
             this.activeWindow = activeWindow;
             this.temporalStepCount = temporalStepCount;
             this.singleAtTimeInstant = singleAtTimeInstant;
+            this.heterogeneous = heterogeneous;
         }
 
         WindowState withWindow(final Lifetime w) {
+            if (this.heterogeneous) {
+                return HETEROGENEOUS;
+            }
             final Lifetime next = this.activeWindow == null ? w : this.activeWindow.intersection(w);
-            return new WindowState(next, this.temporalStepCount + 1, null);
+            return new WindowState(next, this.temporalStepCount + 1, null, false);
         }
 
         WindowState withAtTime(final Date inst) {
+            if (this.heterogeneous) {
+                return HETEROGENEOUS;
+            }
             final Lifetime pt = Lifetime.from(inst, inst);
             final Lifetime next = this.activeWindow == null ? pt : this.activeWindow.intersection(pt);
             final int nextCount = this.temporalStepCount + 1;
-            return new WindowState(next, nextCount, nextCount == 1 ? inst : null);
+            return new WindowState(next, nextCount, nextCount == 1 ? inst : null, false);
+        }
+
+        boolean sameScopeAs(final WindowState other) {
+            return !this.heterogeneous && !other.heterogeneous
+                    && Objects.equals(this.activeWindow, other.activeWindow);
         }
     }
 
@@ -232,7 +268,7 @@ public final class TemporalGraphViewStrategy
                 state = state.withWindow(((WindowStep<?>) step).getWindow());
             } else if (step instanceof AtTimeStep) {
                 state = state.withAtTime(((AtTimeStep<?>) step).getInstant());
-            } else if (step instanceof UnionStep || step instanceof CoalesceStep) {
+            } else if (isBranchOrLoopStep(step)) {
                 state = advanceBranchState((TraversalParent) step, state);
             }
         }
@@ -240,42 +276,43 @@ public final class TemporalGraphViewStrategy
     }
 
     private static WindowState advanceBranchState(final TraversalParent parent, final WindowState incoming) {
+        if (incoming.heterogeneous) {
+            return WindowState.HETEROGENEOUS;
+        }
         final List<Traversal.Admin<Object, Object>> branches = !parent.getGlobalChildren().isEmpty()
                 ? parent.getGlobalChildren()
                 : parent.getLocalChildren();
         if (branches.isEmpty()) {
             return incoming;
         }
-        Lifetime unionWindow = null;
-        boolean allEqual = true;
-        int totalSteps = 0;
-        Date sharedAtTime = null;
-        boolean first = true;
+        if (parent instanceof OptionalStep || parent instanceof RepeatStep) {
+            for (final Traversal.Admin<?, ?> branch : branches) {
+                final WindowState branchOut = advanceWindowState(branch, incoming);
+                if (!branchOut.sameScopeAs(incoming)) {
+                    return WindowState.HETEROGENEOUS;
+                }
+            }
+            return incoming;
+        }
+        WindowState merged = null;
         for (final Traversal.Admin<?, ?> branch : branches) {
             final WindowState branchOut = advanceWindowState(branch, incoming);
-            if (branchOut.activeWindow == null) {
-                return WindowState.UNWINDOWED;
+            if (branchOut.heterogeneous) {
+                return WindowState.HETEROGENEOUS;
             }
-            if (first) {
-                unionWindow = branchOut.activeWindow;
-                totalSteps = branchOut.temporalStepCount;
-                sharedAtTime = branchOut.singleAtTimeInstant;
-                first = false;
+            if (merged == null) {
+                merged = branchOut;
+            } else if (!merged.sameScopeAs(branchOut)) {
+                return WindowState.HETEROGENEOUS;
             } else {
-                if (!unionWindow.equals(branchOut.activeWindow)) {
-                    allEqual = false;
-                }
-                unionWindow = unionWindow.union(branchOut.activeWindow);
-                totalSteps += branchOut.temporalStepCount;
-                if (sharedAtTime == null || !sharedAtTime.equals(branchOut.singleAtTimeInstant)) {
-                    sharedAtTime = null;
-                }
+                final Date sharedAt = (merged.singleAtTimeInstant != null
+                        && merged.singleAtTimeInstant.equals(branchOut.singleAtTimeInstant))
+                        ? merged.singleAtTimeInstant : null;
+                merged = new WindowState(merged.activeWindow,
+                        Math.max(merged.temporalStepCount, branchOut.temporalStepCount), sharedAt, false);
             }
         }
-        if (parent instanceof CoalesceStep && !allEqual) {
-            return WindowState.UNWINDOWED;
-        }
-        return new WindowState(unionWindow, Math.max(1, totalSteps), sharedAtTime);
+        return merged == null ? incoming : merged;
     }
 
     private static boolean hasMidTraversalGraphStep(final TraversalVertexProgramStep tvpStep) {
@@ -328,41 +365,45 @@ public final class TemporalGraphViewStrategy
         return INSTANCE;
     }
 
-    private void rewriteVertexMoves(final Traversal.Admin<?, ?> traversal, final Lifetime inheritedBounds) {
-        Lifetime currentBounds = inheritedBounds;
+    private void rewriteVertexMoves(final Traversal.Admin<?, ?> traversal, final WindowState inheritedState) {
+        WindowState currentState = inheritedState;
         final List<Step> originalSteps = new ArrayList<>(traversal.getSteps());
-        if (currentBounds != null && !originalSteps.isEmpty() && originalSteps.get(0) instanceof GraphStep
+        if (!currentState.heterogeneous && currentState.activeWindow != null
+                && !originalSteps.isEmpty() && originalSteps.get(0) instanceof GraphStep
                 && ((GraphStep<?, ?>) originalSteps.get(0)).isStartStep()) {
-            rewriteVertexMove(traversal, (Step<?, Vertex>) originalSteps.get(0), currentBounds);
+            rewriteVertexMove(traversal, (Step<?, Vertex>) originalSteps.get(0), currentState.activeWindow);
         }
 
         for (final Step<?, ?> step : originalSteps) {
             if (step instanceof GraphStep && !((GraphStep<?, ?>) step).isStartStep()) {
-                currentBounds = null;
+                currentState = WindowState.UNWINDOWED;
             } else if (step instanceof WindowStep) {
-                final Lifetime stepBounds = ((WindowStep<?>) step).getWindow();
-                currentBounds = currentBounds == null ? stepBounds : currentBounds.intersection(stepBounds);
+                currentState = currentState.withWindow(((WindowStep<?>) step).getWindow());
             } else if (step instanceof AtTimeStep) {
-                final Date instant = ((AtTimeStep<?>) step).getInstant();
-                final Lifetime stepBounds = Lifetime.from(instant, instant);
-                currentBounds = currentBounds == null ? stepBounds : currentBounds.intersection(stepBounds);
-            } else if (currentBounds != null && ((step instanceof VertexStep && ((VertexStep<?>) step).returnsVertex())
-                    || step instanceof EdgeVertexStep || step instanceof EdgeOtherVertexStep)) {
-                rewriteVertexMove(traversal, (Step<?, Vertex>) step, currentBounds);
+                currentState = currentState.withAtTime(((AtTimeStep<?>) step).getInstant());
+            } else if (step instanceof VertexStep || step instanceof EdgeVertexStep
+                    || step instanceof EdgeOtherVertexStep || step instanceof PropertiesStep) {
+                if (currentState.heterogeneous) {
+                    throw heterogeneousOlapException(step);
+                }
+                if (currentState.activeWindow != null
+                        && ((step instanceof VertexStep && ((VertexStep<?>) step).returnsVertex())
+                        || step instanceof EdgeVertexStep || step instanceof EdgeOtherVertexStep)) {
+                    rewriteVertexMove(traversal, (Step<?, Vertex>) step, currentState.activeWindow);
+                }
             }
 
             if (step instanceof TraversalParent && !(step instanceof VertexProgramStep)) {
                 final TraversalParent parent = (TraversalParent) step;
-                final Lifetime incomingBounds = currentBounds;
+                final WindowState incomingState = currentState;
                 // Only global children (e.g. repeat, union, choose, optional, coalesce) can cross
                 // partitions on GraphComputer; injecting WindowStep after VertexStep inside a local
                 // child violates ComputerVerificationStrategy's local star-graph constraint.
                 for (final Traversal.Admin<?, ?> child : parent.getGlobalChildren()) {
-                    rewriteVertexMoves(child, incomingBounds);
+                    rewriteVertexMoves(child, incomingState);
                 }
-                if (step instanceof UnionStep || step instanceof CoalesceStep) {
-                    currentBounds = advanceBranchState(parent,
-                            incomingBounds == null ? WindowState.UNWINDOWED : new WindowState(incomingBounds, 1, null)).activeWindow;
+                if (isBranchOrLoopStep(step)) {
+                    currentState = advanceBranchState(parent, incomingState);
                 }
             }
         }

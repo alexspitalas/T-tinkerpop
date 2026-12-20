@@ -1,0 +1,94 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+package org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization;
+
+import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
+import org.apache.tinkerpop.gremlin.process.traversal.TemporalP;
+import org.apache.tinkerpop.gremlin.process.traversal.Traversal;
+import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategies;
+import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__;
+import org.apache.tinkerpop.gremlin.process.traversal.step.filter.AllenFilterStep;
+import org.apache.tinkerpop.gremlin.process.traversal.step.filter.HasStep;
+import org.apache.tinkerpop.gremlin.process.traversal.step.util.HasContainer;
+import org.apache.tinkerpop.gremlin.process.traversal.util.DefaultTraversalStrategies;
+import org.apache.tinkerpop.gremlin.process.traversal.util.TraversalHelper;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph;
+import org.junit.Test;
+
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+public class ExternalTemporalRangeIndexStrategyTest {
+
+    @Test
+    public void shouldInjectBoundingBoxPreFilterForDuringAny() {
+        final Lifetime ref = Lifetime.from(1_000L, 2_000L);
+        final Traversal.Admin<?, ?> t = EmptyGraph.instance().traversal().E()
+                .temporalDuring(ref).with(Temporal.ANY).asAdmin();
+        applyStrategies(t);
+
+        final List<HasStep> hasSteps = TraversalHelper.getStepsOfClass(HasStep.class, t);
+        assertEquals(1, hasSteps.size());
+        final List<HasContainer> containers = hasSteps.get(0).getHasContainers();
+        assertEquals(2, containers.size());
+        assertEquals(Lifetime.START_TIME, containers.get(0).getKey());
+        assertEquals(Lifetime.END_TIME, containers.get(1).getKey());
+        assertEquals(1, TraversalHelper.getStepsOfClass(AllenFilterStep.class, t).size());
+    }
+
+    @Test
+    public void shouldSkipUnboundedMatchingIntersectsToPreserveOpenWorldSemantics() {
+        final Lifetime ref = Lifetime.from(1_000L, 2_000L);
+        final Traversal.Admin<?, ?> t = EmptyGraph.instance().traversal().E()
+                .temporalIntersects(ref).asAdmin();
+        applyStrategies(t);
+
+        assertEquals(0, TraversalHelper.getStepsOfClass(HasStep.class, t).size());
+    }
+
+    @Test
+    public void shouldComposeWithAlgebraicFusionToPushConvexBetweenPreFilter() {
+        final Lifetime ref = Lifetime.from(1_000L, 2_000L);
+        final Traversal.Admin<?, ?> t = EmptyGraph.instance().traversal().E().or(
+                __.temporalBefore(ref).with(Temporal.ANY),
+                __.temporalMeets(ref).with(Temporal.ANY),
+                __.temporalOverlaps(ref).with(Temporal.ANY)
+        ).asAdmin();
+        applyStrategies(t);
+
+        final List<HasStep> hasSteps = TraversalHelper.getStepsOfClass(HasStep.class, t);
+        assertEquals(2, hasSteps.size());
+        final List<HasContainer> firstContainers = hasSteps.get(0).getHasContainers();
+        final List<HasContainer> secondContainers = hasSteps.get(1).getHasContainers();
+        assertEquals(Lifetime.START_TIME, firstContainers.get(0).getKey());
+        assertTrue(secondContainers.get(0).getPredicate() instanceof TemporalP);
+    }
+
+    private static void applyStrategies(final Traversal.Admin<?, ?> traversal) {
+        final TraversalStrategies strategies = new DefaultTraversalStrategies();
+        strategies.addStrategies(
+                TemporalAlgebraicOptimizationStrategy.instance(),
+                ExternalTemporalRangeIndexStrategy.build().create());
+        traversal.setStrategies(strategies);
+        traversal.applyStrategies();
+    }
+}
