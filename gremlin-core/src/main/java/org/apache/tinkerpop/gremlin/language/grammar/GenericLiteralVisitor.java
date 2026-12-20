@@ -604,7 +604,13 @@ public class GenericLiteralVisitor extends DefaultGremlinBaseVisitor<Object> {
                 if (ctx.genericLiteralArgument().size() == 1) {
                     final Object arg = antlr.argumentVisitor.visitGenericLiteralArgument(ctx.genericLiteralArgument(0));
                     if (arg instanceof List) {
-                        return Lifetime.from((List<Lifetime.Interval>) arg);
+                        final List<?> list = (List<?>) arg;
+                        for (final Object item : list) {
+                            if (!(item instanceof Lifetime.Interval)) {
+                                throw new GremlinParserException("Lifetime.from() with 1 argument requires a List of Lifetime.Interval");
+                            }
+                        }
+                        return Lifetime.from((List<Lifetime.Interval>) list);
                     }
                     throw new GremlinParserException("Lifetime.from() with 1 argument requires a List of Lifetime.Interval");
                 } else {

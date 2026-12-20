@@ -28,16 +28,15 @@ const Bytecode = require('../../process/bytecode');
 
 function stringifyGraphSON(obj) {
   const json = JSON.stringify(obj);
-  if (
-    typeof JSON.rawJSON === 'function' ||
-    !json ||
-    (!json.includes('"g:Int64"') && !json.includes('"g:Date"'))
-  ) {
+  if (typeof JSON.rawJSON === 'function' || !json || (!json.includes('"g:Int64"') && !json.includes('"g:Date"'))) {
     return json;
   }
   return json
     .replace(/\{\s*"@type"\s*:\s*"g:(Int64|Date)"\s*,\s*"@value"\s*:\s*"(-?\d+)"\s*\}/g, '{"@type":"g:$1","@value":$2}')
-    .replace(/\{\s*"@value"\s*:\s*"(-?\d+)"\s*,\s*"@type"\s*:\s*"g:(Int64|Date)"\s*\}/g, '{"@value":$1,"@type":"g:$2"}');
+    .replace(
+      /\{\s*"@value"\s*:\s*"(-?\d+)"\s*,\s*"@type"\s*:\s*"g:(Int64|Date)"\s*\}/g,
+      '{"@value":$1,"@type":"g:$2"}',
+    );
 }
 
 function quoteUnsafeGraphSONNumbers(json, includeInt64) {
@@ -50,8 +49,14 @@ function quoteUnsafeGraphSONNumbers(json, includeInt64) {
     return json;
   }
   const typePattern = hasDate && hasInt64 ? '(?:Int64|Date)' : hasDate ? 'Date' : 'Int64';
-  const fwd = new RegExp(`(\\{\\s*"@type"\\s*:\\s*"g:${typePattern}"\\s*,\\s*"@value"\\s*:\\s*)(-?\\d{16,})(\\s*\\})`, 'g');
-  const rev = new RegExp(`(\\{\\s*"@value"\\s*:\\s*)(-?\\d{16,})(\\s*,\\s*"@type"\\s*:\\s*"g:${typePattern}"\\s*\\})`, 'g');
+  const fwd = new RegExp(
+    `(\\{\\s*"@type"\\s*:\\s*"g:${typePattern}"\\s*,\\s*"@value"\\s*:\\s*)(-?\\d{16,})(\\s*\\})`,
+    'g',
+  );
+  const rev = new RegExp(
+    `(\\{\\s*"@value"\\s*:\\s*)(-?\\d{16,})(\\s*,\\s*"@type"\\s*:\\s*"g:${typePattern}"\\s*\\})`,
+    'g',
+  );
   return json.replace(fwd, '$1"$2"$3').replace(rev, '$1"$2"$3');
 }
 

@@ -70,7 +70,8 @@ public class GraphStep<S, E extends Element> extends AbstractStep<S, E> implemen
         this.returnClass = returnClass;
         this.ids = (ids != null && ids.length == 1 && ids[0] instanceof Collection) ? ((Collection) ids[0]).toArray(new Object[((Collection) ids[0]).size()]) : ids;
         this.isStart = isStart;
-        this.iteratorSupplier = () -> (Iterator<E>) (Vertex.class.isAssignableFrom(this.returnClass) ?
+        this.iteratorSupplier = () -> null == this.ids ? Collections.emptyIterator() :
+                (Iterator<E>) (Vertex.class.isAssignableFrom(this.returnClass) ?
                 this.getTraversal().getGraph().get().vertices(this.ids) :
                 this.getTraversal().getGraph().get().edges(this.ids));
     }
@@ -151,6 +152,7 @@ public class GraphStep<S, E extends Element> extends AbstractStep<S, E> implemen
     }
 
     public void addAllenFilterStep(final AllenFilterStep allenFilterStep) {
+        allenFilterStep.setTraversal(this.getTraversal());
         this.allenFilterSteps.add(allenFilterStep);
     }
 
@@ -164,6 +166,17 @@ public class GraphStep<S, E extends Element> extends AbstractStep<S, E> implemen
      */
     protected boolean isAllenFilteredByIterator() {
         return false;
+    }
+
+    /**
+     * Returns {@code true} if this {@link GraphStep} honors folded {@link AllenFilterStep} predicates.
+     * Unmodified third-party provider subclasses (e.g., {@code JanusGraphStep}) return {@code false} by default
+     * so {@link org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy}
+     * leaves {@link AllenFilterStep} in the traversal pipeline instead of folding it into a provider step that
+     * may push down limits or override execution without consulting {@link #allenFilterSteps}.
+     */
+    public boolean supportsAllenFilterPushdown() {
+        return this.getClass() == GraphStep.class;
     }
 
     @Override
@@ -200,12 +213,24 @@ public class GraphStep<S, E extends Element> extends AbstractStep<S, E> implemen
     }
 
     @Override
+    public void setTraversal(final Traversal.Admin<?, ?> parentTraversal) {
+        super.setTraversal(parentTraversal);
+        if (this.allenFilterSteps != null) {
+            for (final AllenFilterStep step : this.allenFilterSteps) {
+                step.setTraversal(parentTraversal);
+            }
+        }
+    }
+
+    @Override
     public GraphStep<S, E> clone() {
         final GraphStep<S, E> clone = (GraphStep<S, E>) super.clone();
         clone.parameters = this.parameters.clone();
         clone.allenFilterSteps = new ArrayList<>(this.allenFilterSteps.size());
         for (final AllenFilterStep step : this.allenFilterSteps) {
-            clone.allenFilterSteps.add(step.clone());
+            final AllenFilterStep clonedStep = step.clone();
+            clonedStep.setTraversal(clone.getTraversal());
+            clone.allenFilterSteps.add(clonedStep);
         }
         return clone;
     }

@@ -227,4 +227,20 @@ public class TemporalGrammarVisitorTest {
     public void shouldRejectAnyModifierOnNonTemporalPredicate() {
         GremlinQueryParser.parse("g.V().has('age', P.gt(10).any())", new GremlinAntlrToJava(g));
     }
+
+    @Test(expected = GremlinParserException.class)
+    public void shouldRejectNonIntervalListInLifetimeFrom() {
+        GremlinQueryParser.parse("g.V().window(Lifetime.from([100, 200]))", new GremlinAntlrToJava(g));
+    }
+
+    @Test
+    public void shouldParseIsoStringInitialTimeAndReferenceVertexTemporalEquals() {
+        final long expectedMillis = Lifetime.toTemporalMillis("2020-01-01T00:00:00Z");
+        assertEquals(g.V().tbfs(TemporalPathTarget.EARLIEST_ARRIVAL, expectedMillis).asAdmin().getBytecode(),
+                parseBytecode("g.V().tbfs(TemporalPathTarget.EARLIEST_ARRIVAL, '2020-01-01T00:00:00Z')"));
+        assertEquals(g.V().temporalShortestPath(TemporalPathTarget.EARLIEST_ARRIVAL, expectedMillis).asAdmin().getBytecode(),
+                parseBytecode("g.V().temporalShortestPath(TemporalPathTarget.EARLIEST_ARRIVAL, '2020-01-01T00:00:00Z')"));
+        final Bytecode refEqBc = parseBytecode("g.V().temporalEquals(new Vertex(3, 'software'))");
+        assertEquals(1, refEqBc.getStepInstructions().stream().filter(i -> "temporalEquals".equals(i.getOperator())).count());
+    }
 }

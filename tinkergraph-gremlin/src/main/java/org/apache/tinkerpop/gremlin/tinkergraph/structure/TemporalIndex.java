@@ -21,6 +21,7 @@ package org.apache.tinkerpop.gremlin.tinkergraph.structure;
 import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
 import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.Property;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 
 import java.util.ArrayList;
@@ -42,6 +43,32 @@ public interface TemporalIndex<T extends Element> {
     List<T> getTemporal(String key, BiPredicate predicate, Object value);
 
     /**
+     * Retrieves candidate elements matching a Ligozat convex lattice interval {@code [\alpha, \beta] \subseteq \Pi(2,2)}
+     * on {@code key}.
+     */
+    default List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        return Collections.emptyList();
+    }
+
+    /**
+     * Estimates in O(log M) time the exact number of interval-index entries (plus unbounded/invalid entries)
+     * that probing {@code key} for {@code predicate} against {@code value} would inspect. Returns {@code -1}
+     * if no estimate is available.
+     */
+    default int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value) {
+        return -1;
+    }
+
+    /**
+     * Estimates in O(log M) time the exact number of interval-index entries (plus unbounded/invalid entries)
+     * that probing {@code key} for a convex {@code \Pi(2, 2)} relation against {@code value} would inspect.
+     * Returns {@code -1} if not indexable or no estimate is available.
+     */
+    default int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        return -1;
+    }
+
+    /**
      * Synchronizes the element's effective open-world {@link Lifetime} with the
      * {@link Lifetime#TEMPORAL_INTERVALS} index if that key is currently indexed.
      */
@@ -55,6 +82,44 @@ public interface TemporalIndex<T extends Element> {
         return predicate instanceof Temporal
                 && predicate != Temporal.disjoint
                 && predicate != Temporal.generalized;
+    }
+
+    /**
+     * Determines if a Ligozat convex lattice interval {@code [\alpha, \beta] \subseteq \Pi(2, 2)} implies at least
+     * one indexable endpoint or overlap probe on {@link IntervalTree}.
+     */
+    static boolean supportsConvex(final GeneralizedIntervalRelation rel) {
+        if (rel == null || rel.isEmpty() || rel.getP() != 2 || rel.getQ() != 2) {
+            return false;
+        }
+        final int l1 = rel.getLower().getZone(1);
+        final int u1 = rel.getUpper().getZone(1);
+        final int l2 = rel.getLower().getZone(2);
+        final int u2 = rel.getUpper().getZone(2);
+        if (l1 == u1 && (l1 == 1 || l1 == 3)) return true;
+        if (l2 == u2 && (l2 == 1 || l2 == 3)) return true;
+        if (u1 <= 2 && l2 >= 2) return true;
+        if (u2 <= 3) return true;
+        return l1 >= 1;
+    }
+
+    /**
+     * Evaluates in O(1) per query sub-interval whether an open-world {@link Lifetime#UNBOUNDED} element
+     * can satisfy the convex {@code \Pi(2, 2)} relation against {@code queryLifetime}.
+     */
+    static boolean canMatchUnboundedConvex(final GeneralizedIntervalRelation rel, final Lifetime queryLifetime) {
+        if (rel == null || rel.isEmpty() || queryLifetime == null || queryLifetime.isEmpty()) {
+            return false;
+        }
+        final int count = queryLifetime.getIntervalCount();
+        for (int i = 0; i < count; i++) {
+            final long qS = queryLifetime.getStartMillis(i);
+            final long qE = queryLifetime.getEndMillis(i);
+            if (rel.testIntervalPair(Lifetime.MIN_MILLIS, Lifetime.MAX_MILLIS, qS, qE)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isTemporalPropertyKey(final String key) {

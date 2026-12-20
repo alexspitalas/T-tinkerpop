@@ -505,7 +505,7 @@ namespace Gremlin.Net.UnitTest.Process.Traversal
 
             var lt = Lifetime.From(100, 200);
             Assert.Equal(
-                "g.V().has('span', P.eq('a').and(TemporalP.overlaps(Lifetime.fromTemporalIntervals(\"100:200\"))))",
+                "g.V().has('span', P.eq('a').and(TemporalP.overlaps(Lifetime.fromTemporalIntervals('100:200'))))",
                 translator.Translate(_g.V().Has("span", P.Eq("a").And(TemporalP.Overlaps(lt)))));
             Assert.Equal(
                 "g.V().has('k', P.and(P.eq('a'), P.neq('b')))",

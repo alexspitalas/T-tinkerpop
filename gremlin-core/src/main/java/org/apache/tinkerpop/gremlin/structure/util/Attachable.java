@@ -26,7 +26,17 @@ import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalEdge;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertex;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertexProperty;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedEdge;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertex;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertexProperty;
 import org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceEdge;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertexProperty;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -178,18 +188,58 @@ public interface Attachable<V> {
 
         ///// GET HELPER METHODS
 
+        private static Lifetime extractTemporalScope(final Object obj) {
+            if (obj instanceof ReferenceVertex) return ((ReferenceVertex) obj).getTemporalScope();
+            if (obj instanceof DetachedVertex) return ((DetachedVertex) obj).getTemporalScope();
+            if (obj instanceof ReferenceEdge) return ((ReferenceEdge) obj).getTemporalScope();
+            if (obj instanceof DetachedEdge) return ((DetachedEdge) obj).getTemporalScope();
+            if (obj instanceof ReferenceVertexProperty) return ((ReferenceVertexProperty<?>) obj).getTemporalScope();
+            if (obj instanceof DetachedVertexProperty) return ((DetachedVertexProperty<?>) obj).getTemporalScope();
+            return null;
+        }
+
+        private static Lifetime extractTemporalScope(final Attachable<?> attachable) {
+            Lifetime scope = extractTemporalScope((Object) attachable);
+            if (scope == null && attachable != null) {
+                scope = extractTemporalScope((Object) attachable.get());
+            }
+            return scope;
+        }
+
+        private static Vertex wrapTemporalVertex(final Vertex resolved, final Attachable<Vertex> attachable) {
+            final Lifetime scope = extractTemporalScope(attachable);
+            if (scope == null) return resolved;
+            final Element unwrapped = Lifetime.unwrapTemporalElement(resolved);
+            return new TemporalVertex(unwrapped instanceof Vertex ? (Vertex) unwrapped : resolved, scope);
+        }
+
+        private static Edge wrapTemporalEdge(final Edge resolved, final Attachable<Edge> attachable) {
+            final Lifetime scope = extractTemporalScope(attachable);
+            if (scope == null) return resolved;
+            final Element unwrapped = Lifetime.unwrapTemporalElement(resolved);
+            return new TemporalEdge(unwrapped instanceof Edge ? (Edge) unwrapped : resolved, scope);
+        }
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private static VertexProperty wrapTemporalVertexProperty(final VertexProperty resolved, final Attachable<VertexProperty> attachable) {
+            final Lifetime scope = extractTemporalScope(attachable);
+            if (scope == null) return resolved;
+            final Element unwrapped = Lifetime.unwrapTemporalElement(resolved);
+            return new TemporalVertexProperty(unwrapped instanceof VertexProperty ? (VertexProperty) unwrapped : resolved, scope);
+        }
+
         public static Optional<Vertex> getVertex(final Attachable<Vertex> attachableVertex, final Graph hostGraph) {
             final Iterator<Vertex> vertexIterator = hostGraph.vertices(attachableVertex.get().id());
-            return vertexIterator.hasNext() ? Optional.of(vertexIterator.next()) : Optional.empty();
+            return vertexIterator.hasNext() ? Optional.of(wrapTemporalVertex(vertexIterator.next(), attachableVertex)) : Optional.empty();
         }
 
         public static Optional<Vertex> getVertex(final Attachable<Vertex> attachableVertex, final Vertex hostVertex) {
-            return ElementHelper.areEqual(attachableVertex.get(), hostVertex) ? Optional.of(hostVertex) : Optional.empty();
+            return ElementHelper.areEqual(attachableVertex.get(), hostVertex) ? Optional.of(wrapTemporalVertex(hostVertex, attachableVertex)) : Optional.empty();
         }
 
         public static Optional<Edge> getEdge(final Attachable<Edge> attachableEdge, final Graph hostGraph) {
             final Iterator<Edge> edgeIterator = hostGraph.edges(attachableEdge.get().id());
-            return edgeIterator.hasNext() ? Optional.of(edgeIterator.next()) : Optional.empty();
+            return edgeIterator.hasNext() ? Optional.of(wrapTemporalEdge(edgeIterator.next(), attachableEdge)) : Optional.empty();
         }
 
         public static Optional<Edge> getEdge(final Attachable<Edge> attachableEdge, final Vertex hostVertex) {
@@ -199,7 +249,7 @@ public interface Attachable<V> {
                 final Edge edge = edgeIterator.next();
                 if (ElementHelper.areEqual(edge, baseEdge)) {
                     CloseableIterator.closeIterator(edgeIterator);
-                    return Optional.of(edge);
+                    return Optional.of(wrapTemporalEdge(edge, attachableEdge));
                 }
             }
             return Optional.empty();
@@ -213,7 +263,7 @@ public interface Attachable<V> {
                 while (vertexPropertyIterator.hasNext()) {
                     final VertexProperty vertexProperty = vertexPropertyIterator.next();
                     if (ElementHelper.areEqual(vertexProperty, baseVertexProperty))
-                        return Optional.of(vertexProperty);
+                        return Optional.of(wrapTemporalVertexProperty(vertexProperty, attachableVertexProperty));
                 }
             }
             return Optional.empty();
@@ -225,7 +275,7 @@ public interface Attachable<V> {
             while (vertexPropertyIterator.hasNext()) {
                 final VertexProperty vertexProperty = vertexPropertyIterator.next();
                 if (ElementHelper.areEqual(vertexProperty, baseVertexProperty))
-                    return Optional.of(vertexProperty);
+                    return Optional.of(wrapTemporalVertexProperty(vertexProperty, attachableVertexProperty));
             }
             return Optional.empty();
         }

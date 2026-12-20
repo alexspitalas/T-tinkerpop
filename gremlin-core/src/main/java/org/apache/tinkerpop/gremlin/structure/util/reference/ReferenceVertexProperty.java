@@ -22,7 +22,10 @@ import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertexProperty;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertexProperty;
 
 import java.util.Collections;
 import java.util.Iterator;
@@ -35,6 +38,7 @@ public class ReferenceVertexProperty<V> extends ReferenceElement<VertexProperty<
 
     private ReferenceVertex vertex;
     private V value;
+    private Lifetime temporalScope;
 
     private ReferenceVertexProperty() {
 
@@ -44,6 +48,17 @@ public class ReferenceVertexProperty<V> extends ReferenceElement<VertexProperty<
         super(vertexProperty);
         this.vertex = null == vertexProperty.element() ? null : ReferenceFactory.detach(vertexProperty.element());
         this.value = vertexProperty.value();
+        if (vertexProperty instanceof TemporalVertexProperty) {
+            this.temporalScope = ((TemporalVertexProperty<?>) vertexProperty).getLifetime();
+        } else if (vertexProperty instanceof ReferenceVertexProperty) {
+            this.temporalScope = ((ReferenceVertexProperty<?>) vertexProperty).temporalScope;
+        } else if (vertexProperty instanceof DetachedVertexProperty) {
+            this.temporalScope = ((DetachedVertexProperty<?>) vertexProperty).getTemporalScope();
+        }
+    }
+
+    public Lifetime getTemporalScope() {
+        return this.temporalScope;
     }
 
     public ReferenceVertexProperty(final Object id, final String label, final V value) {

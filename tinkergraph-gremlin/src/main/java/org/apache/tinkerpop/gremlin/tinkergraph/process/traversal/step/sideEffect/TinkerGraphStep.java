@@ -36,10 +36,13 @@ import org.apache.tinkerpop.gremlin.process.traversal.util.AndP;
 import org.apache.tinkerpop.gremlin.process.traversal.util.ConnectiveP;
 import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
+import org.apache.tinkerpop.gremlin.tinkergraph.process.traversal.strategy.optimization.TemporalIndexOptimizationStrategy;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.AbstractTinkerGraph;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TemporalTinkerIndex;
 import org.apache.tinkerpop.gremlin.tinkergraph.structure.TinkerGraphIterator;
@@ -62,17 +65,38 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
 
     private List<HasContainer> hasContainers = new ArrayList<>();
     private boolean temporalIndexEnabled = false;
+    private boolean temporalCostBased = true;
+    private double temporalCostRatio = TemporalIndexOptimizationStrategy.DEFAULT_COST_RATIO;
+    private boolean lastExecutionUsedTemporalIndex = false;
     /**
      * List of iterators opened by this step.
      */
     private List<Iterator> iterators = new ArrayList<>();
 
     public void enableTemporalIndex() {
+        enableTemporalIndex(true, TemporalIndexOptimizationStrategy.DEFAULT_COST_RATIO);
+    }
+
+    public void enableTemporalIndex(final boolean costBased, final double costRatio) {
         this.temporalIndexEnabled = true;
+        this.temporalCostBased = costBased;
+        this.temporalCostRatio = costRatio;
     }
 
     public boolean isTemporalIndexEnabled() {
         return this.temporalIndexEnabled;
+    }
+
+    public boolean isTemporalCostBased() {
+        return this.temporalCostBased;
+    }
+
+    public double getTemporalCostRatio() {
+        return this.temporalCostRatio;
+    }
+
+    public boolean wasLastExecutionTemporalIndexed() {
+        return this.lastExecutionUsedTemporalIndex;
     }
 
     public TinkerGraphStep(final GraphStep<S, E> originalGraphStep) {
@@ -92,28 +116,37 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
         return true;
     }
 
+    @Override
+    public boolean supportsAllenFilterPushdown() {
+        return true;
+    }
+
     private Iterator<? extends Edge> edges() {
         final AbstractTinkerGraph graph = (AbstractTinkerGraph) this.getTraversal().getGraph().get();
         final Lifetime nextViewWindow = findNextTemporalViewWindow();
         recordTransactionalTemporalFilters(graph, Edge.class, nextViewWindow);
-        final HasContainer indexedContainer = getIndexKey(Edge.class);
-        final AllenFilterStep indexedAllenStep = indexedContainer == null ? getIndexAllenStep(Edge.class) : null;
-        final Lifetime indexedViewWindow = (indexedContainer == null && indexedAllenStep == null)
-                ? getIndexedTemporalViewWindow(graph, Edge.class, nextViewWindow) : null;
+        this.lastExecutionUsedTemporalIndex = false;
         Iterator<? extends Edge> iterator;
         // ids are present, filter on them first
         if (null == this.ids)
             iterator = Collections.emptyIterator();
         else if (this.ids.length > 0)
             iterator = this.iteratorList(graph.edges(this.ids));
-        else if (null != indexedContainer)
-            iterator = this.iteratorList((Iterator<Edge>) (Iterator) TinkerIndexHelper.queryEdgeIndex(graph, indexedContainer.getKey(), indexedContainer.getPredicate().getBiPredicate(), indexedContainer.getPredicate().getValue()).iterator());
-        else if (null != indexedAllenStep)
-            iterator = this.iteratorList((Iterator<Edge>) (Iterator) TinkerIndexHelper.queryEdgeIndex(graph, Lifetime.TEMPORAL_INTERVALS, indexedAllenStep.getRelation(), indexedAllenStep.getReferenceTarget()).iterator());
-        else if (null != indexedViewWindow)
-            iterator = this.iteratorList((Iterator<Edge>) (Iterator) TinkerIndexHelper.queryEdgeIndex(graph, Lifetime.TEMPORAL_INTERVALS, Temporal.intersects, indexedViewWindow).iterator());
-        else
-            iterator = this.iteratorList(graph.edges());
+        else {
+            final HasContainer exactEqContainer = getExactEqualityIndexKey(graph, Edge.class);
+            if (null != exactEqContainer) {
+                iterator = this.iteratorList((Iterator<Edge>) (Iterator) TinkerIndexHelper.queryEdgeIndex(
+                        graph, exactEqContainer.getKey(), exactEqContainer.getPredicate().getBiPredicate(), exactEqContainer.getPredicate().getValue()).iterator());
+            } else {
+                final TemporalProbePlan plan = selectTemporalProbePlan(graph, Edge.class, nextViewWindow);
+                if (plan != null) {
+                    this.lastExecutionUsedTemporalIndex = true;
+                    iterator = this.iteratorList(executeEdgeTemporalProbe(graph, plan));
+                } else {
+                    iterator = this.iteratorList(graph.edges());
+                }
+            }
+        }
 
         iterators.add(iterator);
 
@@ -124,28 +157,164 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
         final AbstractTinkerGraph graph = (AbstractTinkerGraph) this.getTraversal().getGraph().get();
         final Lifetime nextViewWindow = findNextTemporalViewWindow();
         recordTransactionalTemporalFilters(graph, Vertex.class, nextViewWindow);
-        final HasContainer indexedContainer = getIndexKey(Vertex.class);
-        final AllenFilterStep indexedAllenStep = indexedContainer == null ? getIndexAllenStep(Vertex.class) : null;
-        final Lifetime indexedViewWindow = (indexedContainer == null && indexedAllenStep == null)
-                ? getIndexedTemporalViewWindow(graph, Vertex.class, nextViewWindow) : null;
+        this.lastExecutionUsedTemporalIndex = false;
         Iterator<? extends Vertex> iterator;
         // ids are present, filter on them first
         if (null == this.ids)
             iterator = Collections.emptyIterator();
         else if (this.ids.length > 0)
             iterator = this.iteratorList(graph.vertices(this.ids));
-        else if (null != indexedContainer)
-            iterator = this.iteratorList((Iterator<Vertex>) (Iterator) TinkerIndexHelper.queryVertexIndex(graph, indexedContainer.getKey(), indexedContainer.getPredicate().getBiPredicate(), indexedContainer.getPredicate().getValue()).iterator());
-        else if (null != indexedAllenStep)
-            iterator = this.iteratorList((Iterator<Vertex>) (Iterator) TinkerIndexHelper.queryVertexIndex(graph, Lifetime.TEMPORAL_INTERVALS, indexedAllenStep.getRelation(), indexedAllenStep.getReferenceTarget()).iterator());
-        else if (null != indexedViewWindow)
-            iterator = this.iteratorList((Iterator<Vertex>) (Iterator) TinkerIndexHelper.queryVertexIndex(graph, Lifetime.TEMPORAL_INTERVALS, Temporal.intersects, indexedViewWindow).iterator());
-        else
-            iterator = this.iteratorList(graph.vertices());
+        else {
+            final HasContainer exactEqContainer = getExactEqualityIndexKey(graph, Vertex.class);
+            if (null != exactEqContainer) {
+                iterator = this.iteratorList((Iterator<Vertex>) (Iterator) TinkerIndexHelper.queryVertexIndex(
+                        graph, exactEqContainer.getKey(), exactEqContainer.getPredicate().getBiPredicate(), exactEqContainer.getPredicate().getValue()).iterator());
+            } else {
+                final TemporalProbePlan plan = selectTemporalProbePlan(graph, Vertex.class, nextViewWindow);
+                if (plan != null) {
+                    this.lastExecutionUsedTemporalIndex = true;
+                    iterator = this.iteratorList(executeVertexTemporalProbe(graph, plan));
+                } else {
+                    iterator = this.iteratorList(graph.vertices());
+                }
+            }
+        }
 
         iterators.add(iterator);
 
         return iterator;
+    }
+
+    private static final class TemporalProbePlan {
+        final String key;
+        final Temporal temporalOp;
+        final GeneralizedIntervalRelation convexRelation;
+        final Object queryValue;
+        final int estimatedCandidates;
+
+        TemporalProbePlan(final String key, final Temporal temporalOp, final GeneralizedIntervalRelation convexRelation,
+                          final Object queryValue, final int estimatedCandidates) {
+            this.key = key;
+            this.temporalOp = temporalOp;
+            this.convexRelation = convexRelation;
+            this.queryValue = queryValue;
+            this.estimatedCandidates = estimatedCandidates;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Iterator<Edge> executeEdgeTemporalProbe(final AbstractTinkerGraph graph, final TemporalProbePlan plan) {
+        if (plan.convexRelation != null) {
+            return (Iterator<Edge>) (Iterator) TinkerIndexHelper.queryEdgeConvexIndex(
+                    graph, plan.key, plan.convexRelation, plan.queryValue).iterator();
+        }
+        return (Iterator<Edge>) (Iterator) TinkerIndexHelper.queryEdgeIndex(
+                graph, plan.key, plan.temporalOp, plan.queryValue).iterator();
+    }
+
+    @SuppressWarnings("unchecked")
+    private Iterator<Vertex> executeVertexTemporalProbe(final AbstractTinkerGraph graph, final TemporalProbePlan plan) {
+        if (plan.convexRelation != null) {
+            return (Iterator<Vertex>) (Iterator) TinkerIndexHelper.queryVertexConvexIndex(
+                    graph, plan.key, plan.convexRelation, plan.queryValue).iterator();
+        }
+        return (Iterator<Vertex>) (Iterator) TinkerIndexHelper.queryVertexIndex(
+                graph, plan.key, plan.temporalOp, plan.queryValue).iterator();
+    }
+
+    private HasContainer getExactEqualityIndexKey(final AbstractTinkerGraph graph,
+                                                  final Class<? extends Element> indexedClass) {
+        final Set<String> indexedKeys = graph.getIndexedKeys(indexedClass);
+        for (final HasContainer c : this.hasContainers) {
+            if (c.getPredicate().getBiPredicate() == Compare.eq && indexedKeys.contains(c.getKey())) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Selects the lowest-cost temporal index probe across eligible {@link HasContainer} predicates, folded
+     * {@link AllenFilterStep}s, and a leading {@code atTime}/{@code window} view. When cost-based routing is
+     * active, returns {@code null} (selecting a pushed-down sequential scan) whenever
+     * {@code estimatedCandidates * temporalCostRatio >= totalElements}.
+     */
+    private TemporalProbePlan selectTemporalProbePlan(final AbstractTinkerGraph graph,
+                                                      final Class<? extends Element> indexedClass,
+                                                      final Lifetime nextViewWindow) {
+        final Set<String> indexedKeys = graph.getIndexedKeys(indexedClass);
+        if (indexedKeys.isEmpty()) {
+            return null;
+        }
+
+        TemporalProbePlan best = null;
+
+        // 1. Eligible temporal HasContainers (including convex TemporalP.between)
+        for (final HasContainer c : this.hasContainers) {
+            if (!indexedKeys.contains(c.getKey())) {
+                continue;
+            }
+            final P<?> pred = c.getPredicate();
+            if (pred instanceof TemporalP && ((TemporalP) pred).isNegated()) {
+                continue;
+            }
+            if (pred instanceof TemporalP && ((TemporalP) pred).getGeneralizedIntervalRelation() != null) {
+                final GeneralizedIntervalRelation conv = ((TemporalP) pred).getGeneralizedIntervalRelation();
+                if (TinkerIndexHelper.canQueryTemporallyConvex(graph, indexedClass, conv)) {
+                    final int est = TinkerIndexHelper.estimateTemporalConvexCandidateCount(
+                            graph, indexedClass, c.getKey(), conv, pred.getValue());
+                    if (est >= 0 && (best == null || est < best.estimatedCandidates)) {
+                        best = new TemporalProbePlan(c.getKey(), null, conv, pred.getValue(), est);
+                    }
+                }
+            } else if (TinkerIndexHelper.canQueryTemporally(graph, indexedClass, pred.getBiPredicate())) {
+                final int est = TinkerIndexHelper.estimateTemporalCandidateCount(
+                        graph, indexedClass, c.getKey(), pred.getBiPredicate(), pred.getValue());
+                final int effectiveEst = est >= 0 ? est : Integer.MAX_VALUE - 1;
+                if (best == null || effectiveEst < best.estimatedCandidates) {
+                    best = new TemporalProbePlan(c.getKey(), (Temporal) pred.getBiPredicate(), null, pred.getValue(), effectiveEst);
+                }
+            }
+        }
+
+        // 2. Folded AllenFilterSteps (requires temporalIndexEnabled)
+        if (this.temporalIndexEnabled && indexedKeys.contains(Lifetime.TEMPORAL_INTERVALS)) {
+            for (final AllenFilterStep step : this.allenFilterSteps) {
+                if (TinkerIndexHelper.canQueryTemporally(graph, indexedClass, step.getRelation())) {
+                    final Lifetime target = step.getTargetLifetime(graph);
+                    final int est = TinkerIndexHelper.estimateTemporalCandidateCount(
+                            graph, indexedClass, Lifetime.TEMPORAL_INTERVALS, step.getRelation(), target);
+                    final int effectiveEst = est >= 0 ? est : Integer.MAX_VALUE - 1;
+                    if (best == null || effectiveEst < best.estimatedCandidates) {
+                        best = new TemporalProbePlan(Lifetime.TEMPORAL_INTERVALS, step.getRelation(), null, target, effectiveEst);
+                    }
+                }
+            }
+
+            // 3. Leading AtTimeStep / WindowStep
+            if (nextViewWindow != null && TinkerIndexHelper.canQueryTemporally(graph, indexedClass, Temporal.intersects)) {
+                final int est = TinkerIndexHelper.estimateTemporalCandidateCount(
+                        graph, indexedClass, Lifetime.TEMPORAL_INTERVALS, Temporal.intersects, nextViewWindow);
+                final int effectiveEst = est >= 0 ? est : Integer.MAX_VALUE - 1;
+                if (best == null || effectiveEst < best.estimatedCandidates) {
+                    best = new TemporalProbePlan(Lifetime.TEMPORAL_INTERVALS, Temporal.intersects, null, nextViewWindow, effectiveEst);
+                }
+            }
+        }
+
+        if (best == null) {
+            return null;
+        }
+
+        if (this.temporalCostBased && best.estimatedCandidates < Integer.MAX_VALUE - 1) {
+            final int totalElements = Vertex.class.isAssignableFrom(indexedClass)
+                    ? graph.getVerticesCount() : graph.getEdgesCount();
+            if (totalElements > 0 && best.estimatedCandidates * this.temporalCostRatio >= totalElements) {
+                return null;
+            }
+        }
+
+        return best;
     }
 
     private Lifetime findNextTemporalViewWindow() {
@@ -188,7 +357,7 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
             TinkerIndexHelper.recordTemporalAllenRead(graph, elementClass, Temporal.intersects, nextViewWindow);
         }
         for (final AllenFilterStep step : this.allenFilterSteps) {
-            TinkerIndexHelper.recordTemporalAllenRead(graph, elementClass, step.getRelation(), step.getReferenceTarget());
+            TinkerIndexHelper.recordTemporalAllenRead(graph, elementClass, step.getRelation(), step.getTargetLifetime(graph));
         }
         for (final HasContainer hc : this.hasContainers) {
             recordPredicateTemporalReads(graph, elementClass, hc.getKey(), hc.getPredicate());
@@ -250,13 +419,71 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
 
     private <E extends Element> Iterator<E> iteratorList(final Iterator<E> iterator) {
         final List<E> list = new ArrayList<>();
+        final int allenSize = this.allenFilterSteps.size();
+        final boolean hasHas = !this.hasContainers.isEmpty();
 
         try {
+            // Hoist loop-invariant graph and target Lifetimes out of the full-scan loop.
+            Temporal singleRel = null;
+            Lifetime singleTarget = null;
+            Temporal.Quantifier singleQuant = null;
+            Temporal[] multiRels = null;
+            Lifetime[] multiTargets = null;
+            Temporal.Quantifier[] multiQuants = null;
+
+            if (allenSize > 0) {
+                final Graph g = Temporal.resolveGraph(this.getTraversal());
+                if (allenSize == 1) {
+                    final AllenFilterStep step0 = this.allenFilterSteps.get(0);
+                    singleTarget = step0.getTargetLifetime(g);
+                    if (singleTarget == null || singleTarget.isEmpty()) {
+                        return new TinkerGraphIterator<>(list.iterator());
+                    }
+                    singleRel = step0.getRelation();
+                    singleQuant = step0.getQuantifier();
+                } else {
+                    multiRels = new Temporal[allenSize];
+                    multiTargets = new Lifetime[allenSize];
+                    multiQuants = new Temporal.Quantifier[allenSize];
+                    for (int i = 0; i < allenSize; i++) {
+                        final AllenFilterStep step = this.allenFilterSteps.get(i);
+                        final Lifetime tgt = step.getTargetLifetime(g);
+                        if (tgt == null || tgt.isEmpty()) {
+                            return new TinkerGraphIterator<>(list.iterator());
+                        }
+                        multiRels[i] = step.getRelation();
+                        multiTargets[i] = tgt;
+                        multiQuants[i] = step.getQuantifier();
+                    }
+                }
+            }
+
             while (iterator.hasNext()) {
                 final E e = iterator.next();
+                if (e == null)
+                    continue;
                 try {
-                    if (HasContainer.testAll(e, this.hasContainers) && testAllAllen(e, this.allenFilterSteps))
-                        list.add(e);
+                    if (hasHas && !HasContainer.testAll(e, this.hasContainers))
+                        continue;
+                    if (allenSize == 1) {
+                        final Lifetime srcLt = Lifetime.getLifetimeFromProperties(e);
+                        if (srcLt == null || srcLt.isEmpty() || !singleRel.test(srcLt, singleTarget, singleQuant))
+                            continue;
+                    } else if (allenSize > 1) {
+                        final Lifetime srcLt = Lifetime.getLifetimeFromProperties(e);
+                        if (srcLt == null || srcLt.isEmpty())
+                            continue;
+                        boolean matched = true;
+                        for (int i = 0; i < allenSize; i++) {
+                            if (!multiRels[i].test(srcLt, multiTargets[i], multiQuants[i])) {
+                                matched = false;
+                                break;
+                            }
+                        }
+                        if (!matched)
+                            continue;
+                    }
+                    list.add(e);
                 } catch (GremlinTypeErrorException ex) {
                     if (getTraversal().isRoot() || !(getTraversal().getParent() instanceof FilterStep)) {
                         /*
@@ -302,6 +529,9 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
             clone.hasContainers.add(hc.clone());
         }
         clone.temporalIndexEnabled = this.temporalIndexEnabled;
+        clone.temporalCostBased = this.temporalCostBased;
+        clone.temporalCostRatio = this.temporalCostRatio;
+        clone.lastExecutionUsedTemporalIndex = false;
         clone.iterators = new ArrayList<>();
         clone.setIteratorSupplier(() -> (Iterator<E>) (Vertex.class.isAssignableFrom(clone.returnClass) ? clone.vertices() : clone.edges()));
         return clone;

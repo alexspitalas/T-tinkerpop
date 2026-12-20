@@ -2278,6 +2278,204 @@ public class TemporalProductionHardeningTest {
         assertEquals(olapJava.size(), olapLang.size());
     }
 
+    @Test
+    public void shouldResolveReferenceElementsAndPreserveOlapUnionScopesAndDestinationLifetimes() {
+        // 1. ReferenceVertex / ReferenceEdge / ReferenceVertexProperty resolution across unindexed, indexed, and transactional graphs
+        final TinkerGraph unindexed = TinkerGraph.open();
+        final TinkerGraph indexed = TinkerGraph.open();
+        indexed.createIndex(Lifetime.TEMPORAL_INTERVALS, Vertex.class);
+        indexed.createIndex(Lifetime.TEMPORAL_INTERVALS, Edge.class);
+        indexed.createIndex("span", Vertex.class);
+        final TinkerTransactionGraph txGraph = TinkerTransactionGraph.open();
+        txGraph.createIndex(Lifetime.TEMPORAL_INTERVALS, Vertex.class);
+
+        for (final Graph gInst : new Graph[]{unindexed, indexed, txGraph}) {
+            final GraphTraversalSource gs = gInst.traversal();
+            final Vertex v1 = gs.addV("item").property("name", "v1").property("span", "100:200").lifetime(100L, 200L).next();
+            final Vertex v2 = gs.addV("item").property("name", "v2").property("span", "300:400").lifetime(300L, 400L).next();
+            final Vertex v3 = gs.addV("item").property("name", "untimed").next();
+            final Edge e1 = gs.addE("link").from(v1).to(v3).property("ename", "e1").lifetime(120L, 180L).next();
+            gs.addE("link").from(v2).to(v3).property("ename", "e2").lifetime(320L, 380L).next();
+            if (gInst.features().graph().supportsTransactions()) {
+                gInst.tx().commit();
+            }
+
+            final org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex refV1 =
+                    new org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex(v1.id(), v1.label());
+            final org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex missingRef =
+                    new org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex("nonexistent-id", "item");
+            final org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceEdge refE1 =
+                    new org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceEdge(
+                            e1.id(), e1.label(),
+                            new org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex(v3.id(), v3.label()),
+                            refV1);
+
+            assertEquals(Collections.singletonList("v1"), gs.V().temporalEquals(refV1).values("name").toList());
+            assertEquals(Collections.emptyList(), gs.V().temporalEquals(missingRef).values("name").toList());
+            assertEquals(Collections.singletonList("v1"),
+                    gs.V().has(Lifetime.TEMPORAL_INTERVALS, TemporalP.eq(refV1)).values("name").toList());
+            assertEquals(Collections.singletonList("v1"),
+                    gs.V().has("span", TemporalP.eq(refV1)).values("name").toList());
+            assertEquals(Collections.singletonList("e1"), gs.E().temporalEquals(refE1).values("ename").toList());
+            if (gInst.features().graph().supportsTransactions()) {
+                gInst.tx().commit();
+            }
+        }
+
+        // 2. OLAP union(window(100, 200), window(500, 600)).out("contact") must preserve per-branch temporal scopes
+        final TinkerGraph unionGraph = TinkerGraph.open();
+        final GraphTraversalSource ug = unionGraph.traversal();
+        final Vertex a = ug.addV("node").property("name", "a").next();
+        final Vertex b = ug.addV("node").property("name", "b").next();
+        final Vertex c = ug.addV("node").property("name", "c").next();
+        final Vertex d = ug.addV("node").property("name", "d").next();
+        final Vertex e = ug.addV("node").property("name", "e").next();
+        ug.addE("contact").from(a).to(b).lifetime(100L, 200L).next();
+        ug.addE("contact").from(a).to(d).lifetime(300L, 400L).next(); // outside both windows!
+        ug.addE("contact").from(a).to(c).lifetime(500L, 600L).next();
+        ug.addE("contact").from(b).to(e).lifetime(500L, 600L).next(); // only alive in branch 2 window, NOT branch 1!
+
+        final Set<Object> oltpHop1 = new HashSet<>(ug.V(a).<Vertex>union(
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
+                .out("contact").values("name").toList());
+        final Set<Object> olapHop1 = new HashSet<>(ug.withComputer().V(a).<Vertex>union(
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
+                .out("contact").values("name").toList());
+        assertEquals(new HashSet<>(Arrays.asList("b", "c")), oltpHop1);
+        assertEquals(oltpHop1, olapHop1);
+
+        final List<Object> oltpHop2 = ug.V(a).<Vertex>union(
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
+                .out("contact").out("contact").values("name").toList();
+        final List<Object> olapHop2 = ug.withComputer().V(a).<Vertex>union(
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
+                .out("contact").out("contact").values("name").toList();
+        assertEquals(Collections.emptyList(), oltpHop2);
+        assertEquals(oltpHop2, olapHop2);
+
+        // 3. OLAP TemporalShortestPathVertexProgram respects timed destination vertex lifetime across static edge
+        final TinkerGraph tspGraph = TinkerGraph.open();
+        final GraphTraversalSource tg = tspGraph.traversal();
+        final Vertex s = tg.addV("n").property("name", "s").next();
+        final Vertex mid = tg.addV("n").property("name", "mid").lifetime(500L, 600L).next();
+        final Vertex dst = tg.addV("n").property("name", "dst").next();
+        tg.addE("link").from(s).to(mid).next(); // static edge, constrained by mid's [500, 600)
+        tg.addE("link").from(mid).to(dst).lifetime(520L, 580L).next();
+        // With deadline 400L backwards from dst, or starting at 650L forwards from s, mid is outside [500, 600) -> unreachable
+        final List<Path> unreachable = tg.withComputer().V(s)
+                .temporalShortestPath(org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget.EARLIEST_ARRIVAL, 650L)
+                .with(org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.ShortestPath.target,
+                        org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.has("name", "dst"))
+                .toList();
+        assertEquals(0, unreachable.size());
+        final List<Path> reachable = tg.withComputer().V(s)
+                .temporalShortestPath(org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget.EARLIEST_ARRIVAL, 100L)
+                .with(org.apache.tinkerpop.gremlin.process.computer.traversal.step.map.ShortestPath.target,
+                        org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.has("name", "dst"))
+                .toList();
+        assertEquals(1, reachable.size());
+        assertEquals(3, reachable.get(0).size());
+    }
+
+    @Test
+    public void shouldDeterministicallyPruneDominatedSameSuperstepMessagesInTemporalShortestPath() {
+        // Regression test: two 2-hop paths arrive at hub m in the SAME superstep (s->a->m at t=200
+        // and s->b->m at t=100). Downstream m->dst departs at t=300 (arrives t=350) so both would
+        // yield the same final arrival time t=350 if the dominated path s->a->m (t=200) were
+        // speculatively broadcast before s->b->m (t=100) was processed. Deferring edge propagation
+        // until after draining the superstep message queue guarantees identical results across all worker counts.
+        final TinkerGraph graph = TinkerGraph.open();
+        final GraphTraversalSource g = graph.traversal();
+        final Vertex s = g.addV("n").property("name", "s").next();
+        final Vertex a = g.addV("n").property("name", "a").next();
+        final Vertex b = g.addV("n").property("name", "b").next();
+        final Vertex m = g.addV("n").property("name", "m").next();
+        final Vertex dst = g.addV("n").property("name", "dst").next();
+        g.addE("flight").from(s).to(a).lifetime(10L, 50L).iterate();
+        g.addE("flight").from(s).to(b).lifetime(10L, 50L).iterate();
+        g.addE("flight").from(a).to(m).lifetime(60L, 200L).iterate();
+        g.addE("flight").from(b).to(m).lifetime(60L, 100L).iterate();
+        g.addE("flight").from(m).to(dst).lifetime(300L, 350L).iterate();
+
+        Set<List<Object>> expected = null;
+        for (final int workers : new int[]{1, 2, 4, 8}) {
+            final List<Path> paths = g.withComputer(org.apache.tinkerpop.gremlin.process.computer.Computer.compute().workers(workers))
+                    .V(s)
+                    .temporalShortestPath(TemporalPathTarget.EARLIEST_ARRIVAL, 0L)
+                    .with(TemporalShortestPath.target, org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.has("name", "dst"))
+                    .toList();
+            assertEquals("Only the dominating causal path s->b->m->dst should survive at w=" + workers, 1, paths.size());
+            final Set<List<Object>> actual = new HashSet<>();
+            for (final Path p : paths) {
+                actual.add(p.objects());
+            }
+            if (expected == null) {
+                expected = actual;
+            } else {
+                assertEquals("Worker count " + workers + " diverged from w=1", expected, actual);
+            }
+            assertEquals(Arrays.asList(s, b, m, dst), paths.get(0).objects());
+        }
+    }
+
+    @Test
+    public void shouldMatchOltpAndStayDeterministicAcrossWorkersForAllFourTemporalPathTargets() {
+        final TinkerGraph graph = TinkerGraph.open();
+        final GraphTraversalSource g = graph.traversal();
+        final Vertex s = g.addV("n").property("name", "s").next();
+        final Vertex a = g.addV("n").property("name", "a").next();
+        final Vertex b = g.addV("n").property("name", "b").next();
+        final Vertex m = g.addV("n").property("name", "m").next();
+        final Vertex dst = g.addV("n").property("name", "dst").next();
+        // Forward: s->a [10,50], s->b [20,40], a->m [60,200], b->m [50,120], m->dst [150,250] and [220,260]
+        g.addE("f").from(s).to(a).lifetime(10L, 50L).iterate();
+        g.addE("f").from(s).to(b).lifetime(20L, 40L).iterate();
+        g.addE("f").from(a).to(m).lifetime(60L, 200L).iterate();
+        g.addE("f").from(b).to(m).lifetime(50L, 120L).iterate();
+        g.addE("f").from(m).to(dst).lifetime(150L, 250L).addInterval(220L, 260L).iterate();
+
+        for (final TemporalPathTarget target : TemporalPathTarget.values()) {
+            final boolean isForward = (target == TemporalPathTarget.EARLIEST_ARRIVAL
+                    || target == TemporalPathTarget.EARLIEST_DEPARTURE);
+            final Vertex startV = isForward ? s : dst;
+            final long initTime = isForward ? 0L : 500L;
+            final org.apache.tinkerpop.gremlin.structure.Direction dir = isForward
+                    ? org.apache.tinkerpop.gremlin.structure.Direction.OUT
+                    : org.apache.tinkerpop.gremlin.structure.Direction.IN;
+
+            final Map<Vertex, Long> oltp = g.V(startV).tbfs(initTime, target, dir).next();
+            final Set<Object> expectedIds = new HashSet<>();
+            expectedIds.add(startV.id());
+            for (final Vertex v : oltp.keySet()) {
+                expectedIds.add(v.id());
+            }
+
+            Set<List<Object>> refPaths = null;
+            for (final int workers : new int[]{1, 2, 4, 8}) {
+                final List<Path> paths = g.withComputer(org.apache.tinkerpop.gremlin.process.computer.Computer.compute().workers(workers))
+                        .V(startV)
+                        .temporalShortestPath(target, initTime)
+                        .toList();
+                final Set<Object> olapIds = new HashSet<>();
+                final Set<List<Object>> pathSet = new HashSet<>();
+                for (final Path p : paths) {
+                    olapIds.add(((Vertex) p.get(p.size() - 1)).id());
+                    pathSet.add(p.objects());
+                }
+                assertEquals("Reachable set mismatch for " + target + " at w=" + workers, expectedIds, olapIds);
+                if (refPaths == null) {
+                    refPaths = pathSet;
+                } else {
+                    assertEquals("Path determinism mismatch for " + target + " at w=" + workers, refPaths, pathSet);
+                }
+            }
+        }
+    }
+
     private static Map<String, Double> collectRanks(final GraphTraversal<Vertex, Vertex> traversal, final String prop) {
         final List<Map<String, Object>> rows = traversal
                 .project("name", "rank").by("name").by(prop)

@@ -23,6 +23,7 @@ import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 
 import java.util.ArrayList;
@@ -203,11 +204,68 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
         if (store == null) {
             return Collections.emptyList();
         }
-        final Lifetime queryLifetime = Temporal.extractLifetime(value);
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return Collections.emptyList();
         }
         return new ArrayList<>(store.query((Temporal) predicate, queryLifetime));
+    }
+
+    @Override
+    public List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        if (!TemporalIndex.supportsConvex(intervalRelation)) {
+            return Collections.emptyList();
+        }
+        TemporalIndexCore<T> store = temporalStores.get(key);
+        if (store == null && !Lifetime.TEMPORAL_INTERVALS.equals(key) && this.indexedKeys.contains(key)) {
+            store = ensureCustomTemporalStore(key);
+        }
+        if (store == null) {
+            return Collections.emptyList();
+        }
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return new ArrayList<>(store.queryConvex(intervalRelation, queryLifetime));
+    }
+
+    @Override
+    public int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value) {
+        if (!(predicate instanceof Temporal) || !TemporalIndex.supports(predicate)) {
+            return -1;
+        }
+        TemporalIndexCore<T> store = temporalStores.get(key);
+        if (store == null && !Lifetime.TEMPORAL_INTERVALS.equals(key) && this.indexedKeys.contains(key)) {
+            store = ensureCustomTemporalStore(key);
+        }
+        if (store == null) {
+            return 0;
+        }
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return 0;
+        }
+        return store.estimateCandidateCount((Temporal) predicate, queryLifetime);
+    }
+
+    @Override
+    public int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        if (!TemporalIndex.supportsConvex(intervalRelation)) {
+            return -1;
+        }
+        TemporalIndexCore<T> store = temporalStores.get(key);
+        if (store == null && !Lifetime.TEMPORAL_INTERVALS.equals(key) && this.indexedKeys.contains(key)) {
+            store = ensureCustomTemporalStore(key);
+        }
+        if (store == null) {
+            return 0;
+        }
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return 0;
+        }
+        return store.estimateConvexCandidateCount(intervalRelation, queryLifetime);
     }
 
     @SuppressWarnings("unchecked")

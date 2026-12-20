@@ -833,6 +833,11 @@ public class LifetimeTest {
                 js.contains("TemporalP.generalized(Lifetime.fromTemporalIntervals(\"100:200,400:500\"), new GeneralizedIntervalRelation(")
                         && js.contains(").any().negate()") && js.contains("DropMode.HARD"));
 
+        final String jsSentinel = org.apache.tinkerpop.gremlin.process.traversal.translator.JavascriptTranslator.of("g")
+                .translate(g.inject(new Lifetime.Interval(Lifetime.MIN_MILLIS, Lifetime.MAX_MILLIS)).asAdmin().getBytecode())
+                .getScript();
+        assertEquals("g.inject(new Interval(-9223372036854775808n, 9223372036854775807n))", jsSentinel);
+
         final String cs = org.apache.tinkerpop.gremlin.process.traversal.translator.DotNetTranslator.of("g").translate(bc).getScript();
         assertTrue("Unexpected C# script: " + cs,
                 cs.contains("TemporalP.Generalized(Lifetime.FromTemporalIntervals(\"100:200,400:500\"), new GeneralizedIntervalRelation(")

@@ -18,6 +18,8 @@
  */
 package org.apache.tinkerpop.gremlin.tinkergraph.process.traversal.strategy.optimization;
 
+import org.apache.commons.configuration2.Configuration;
+import org.apache.commons.configuration2.MapConfiguration;
 import org.apache.tinkerpop.gremlin.process.traversal.Step;
 import org.apache.tinkerpop.gremlin.process.traversal.Traversal;
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategy;
@@ -29,12 +31,21 @@ import org.apache.tinkerpop.gremlin.process.traversal.util.TraversalHelper;
 import org.apache.tinkerpop.gremlin.tinkergraph.process.traversal.step.sideEffect.TinkerGraphStep;
 
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 
 /**
- * Traversal optimization strategy that ensures temporal interval steps (e.g. {@code temporalOverlaps},
- * {@code temporalBefore}) are routed to interval-tree range queries over {@link org.apache.tinkerpop.gremlin.tinkergraph.structure.TemporalTinkerIndex}
- * whenever the target element's temporalIntervals property is indexed.
+ * Traversal optimization strategy that routes temporal interval predicates ({@link AllenFilterStep},
+ * {@link org.apache.tinkerpop.gremlin.process.traversal.TemporalP}, convex {@code TemporalP.between}, and
+ * leading {@code atTime}/{@code window} steps) to {@link org.apache.tinkerpop.gremlin.tinkergraph.structure.TemporalTinkerIndex}
+ * using cost-based candidate-work estimation.
+ *
+ * <p>When {@code costBased} is enabled (the default), {@link TinkerGraphStep} estimates the exact number of
+ * interval-index entries {@code R_cand} each eligible predicate would visit in O(log M) time via order-statistic
+ * augmentation on {@link org.apache.tinkerpop.gremlin.tinkergraph.structure.IntervalTree}, selects the lowest-cost
+ * predicate, and chooses index probing over a pushed-down sequential scan iff
+ * {@code R_cand * costRatio < N_elem}.</p>
  *
  * @author Alexandros Spitalas
  */
@@ -42,9 +53,31 @@ public final class TemporalIndexOptimizationStrategy
         extends AbstractTraversalStrategy<TraversalStrategy.ProviderOptimizationStrategy>
         implements TraversalStrategy.ProviderOptimizationStrategy {
 
-    private static final TemporalIndexOptimizationStrategy INSTANCE = new TemporalIndexOptimizationStrategy();
+    public static final String COST_BASED = "costBased";
+    public static final String COST_RATIO = "costRatio";
+    public static final double DEFAULT_COST_RATIO = 1.33d;
 
-    private TemporalIndexOptimizationStrategy() {}
+    private static final TemporalIndexOptimizationStrategy INSTANCE =
+            new TemporalIndexOptimizationStrategy(true, DEFAULT_COST_RATIO);
+
+    private final boolean costBased;
+    private final double costRatio;
+
+    private TemporalIndexOptimizationStrategy(final boolean costBased, final double costRatio) {
+        if (costRatio <= 0.0d || Double.isNaN(costRatio) || Double.isInfinite(costRatio)) {
+            throw new IllegalArgumentException("costRatio must be a positive finite number: " + costRatio);
+        }
+        this.costBased = costBased;
+        this.costRatio = costRatio;
+    }
+
+    public boolean isCostBased() {
+        return this.costBased;
+    }
+
+    public double getCostRatio() {
+        return this.costRatio;
+    }
 
     @Override
     public Set<Class<? extends ProviderOptimizationStrategy>> applyPrior() {
@@ -57,20 +90,66 @@ public final class TemporalIndexOptimizationStrategy
             return;
 
         for (final TinkerGraphStep<?, ?> tinkerGraphStep : TraversalHelper.getStepsOfClass(TinkerGraphStep.class, traversal)) {
-            tinkerGraphStep.enableTemporalIndex();
+            tinkerGraphStep.enableTemporalIndex(this.costBased, this.costRatio);
             Step<?, ?> currentStep = tinkerGraphStep.getNextStep();
             while (currentStep instanceof AllenFilterStep || currentStep instanceof HasStep || currentStep instanceof NoOpBarrierStep) {
+                final Step<?, ?> nextStep = currentStep.getNextStep();
                 if (currentStep instanceof AllenFilterStep) {
                     tinkerGraphStep.addAllenFilterStep((AllenFilterStep) currentStep);
                     TraversalHelper.copyLabels(currentStep, currentStep.getPreviousStep(), false);
                     traversal.removeStep(currentStep);
                 }
-                currentStep = currentStep.getNextStep();
+                currentStep = nextStep;
             }
         }
     }
 
+    @Override
+    public Configuration getConfiguration() {
+        final Map<String, Object> map = new HashMap<>();
+        map.put(COST_BASED, this.costBased);
+        map.put(COST_RATIO, this.costRatio);
+        return new MapConfiguration(map);
+    }
+
+    public static TemporalIndexOptimizationStrategy create(final Configuration configuration) {
+        final boolean cb = configuration.getBoolean(COST_BASED, true);
+        final double cr = configuration.getDouble(COST_RATIO, DEFAULT_COST_RATIO);
+        if (cb && Double.compare(cr, DEFAULT_COST_RATIO) == 0) {
+            return INSTANCE;
+        }
+        return new TemporalIndexOptimizationStrategy(cb, cr);
+    }
+
     public static TemporalIndexOptimizationStrategy instance() {
         return INSTANCE;
+    }
+
+    public static Builder build() {
+        return new Builder();
+    }
+
+    public static final class Builder {
+        private boolean costBased = true;
+        private double costRatio = DEFAULT_COST_RATIO;
+
+        private Builder() {}
+
+        public Builder costBased(final boolean costBased) {
+            this.costBased = costBased;
+            return this;
+        }
+
+        public Builder costRatio(final double costRatio) {
+            this.costRatio = costRatio;
+            return this;
+        }
+
+        public TemporalIndexOptimizationStrategy create() {
+            if (this.costBased && Double.compare(this.costRatio, DEFAULT_COST_RATIO) == 0) {
+                return INSTANCE;
+            }
+            return new TemporalIndexOptimizationStrategy(this.costBased, this.costRatio);
+        }
     }
 }

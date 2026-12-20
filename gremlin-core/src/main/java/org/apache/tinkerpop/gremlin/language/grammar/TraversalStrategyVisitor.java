@@ -23,6 +23,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.strategy.decoration.Partit
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.decoration.SeedStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.decoration.SubgraphStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.ProductiveByStrategy;
+import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalAlgebraicOptimizationStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphViewStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.verification.AbstractWarningVerificationStrategy;
@@ -55,12 +56,16 @@ public class TraversalStrategyVisitor extends DefaultGremlinBaseVisitor<Traversa
                 return TemporalGraphViewStrategy.instance();
             else if (strategyName.equals(TemporalGraphStepStrategy.class.getSimpleName()))
                 return TemporalGraphStepStrategy.instance();
+            else if (strategyName.equals(TemporalAlgebraicOptimizationStrategy.class.getSimpleName()))
+                return TemporalAlgebraicOptimizationStrategy.instance();
         } else if (ctx.getChildCount() == 3 && ctx.getChild(0).getText().endsWith(".instance")) {
             final String strategyName = ctx.getChild(0).getText();
             if (strategyName.startsWith(TemporalGraphViewStrategy.class.getSimpleName()))
                 return TemporalGraphViewStrategy.instance();
             else if (strategyName.startsWith(TemporalGraphStepStrategy.class.getSimpleName()))
                 return TemporalGraphStepStrategy.instance();
+            else if (strategyName.startsWith(TemporalAlgebraicOptimizationStrategy.class.getSimpleName()))
+                return TemporalAlgebraicOptimizationStrategy.instance();
         } else if (ctx.getChild(0).getText().equals("new")) {
             final String strategyName = ctx.getChild(1).getText();
             if (strategyName.equals(PartitionStrategy.class.getSimpleName()))

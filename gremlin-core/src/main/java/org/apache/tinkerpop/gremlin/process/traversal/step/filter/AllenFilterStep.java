@@ -24,6 +24,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
 import org.apache.tinkerpop.gremlin.process.traversal.step.Configuring;
 import org.apache.tinkerpop.gremlin.process.traversal.step.util.Parameters;
 import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.temporal.TemporalElement;
 
@@ -98,12 +99,18 @@ public final class AllenFilterStep<S, E> extends FilterStep<S> implements Config
         return this.parameters;
     }
 
-    private Lifetime getTargetLifetime() {
+    public Lifetime getTargetLifetime() {
+        return getTargetLifetime(null);
+    }
+
+    public Lifetime getTargetLifetime(final Graph fallbackGraph) {
         if (referenceTarget instanceof Element) {
-            return Lifetime.getLifetimeFromProperties((Element) referenceTarget);
+            final Graph g = fallbackGraph != null ? fallbackGraph : Temporal.resolveGraph(this.getTraversal());
+            return Temporal.extractLifetime(referenceTarget, g);
         }
         if (cachedTargetLifetime == null && referenceTarget != null) {
-            this.cachedTargetLifetime = Temporal.extractLifetime(referenceTarget);
+            final Graph g = fallbackGraph != null ? fallbackGraph : Temporal.resolveGraph(this.getTraversal());
+            this.cachedTargetLifetime = Temporal.extractLifetime(referenceTarget, g);
         }
         return cachedTargetLifetime;
     }
@@ -112,14 +119,13 @@ public final class AllenFilterStep<S, E> extends FilterStep<S> implements Config
         if (element == null) {
             return false;
         }
-        final Lifetime targetLt = getTargetLifetime();
+        final Graph g = Temporal.resolveGraph(this.getTraversal());
+        final Lifetime targetLt = getTargetLifetime(g);
         if (targetLt == null || targetLt.isEmpty()) {
             return false;
         }
 
-        final Lifetime sourceLt = element instanceof Element
-                ? Lifetime.getLifetimeFromProperties((Element) element)
-                : Temporal.extractLifetime(element);
+        final Lifetime sourceLt = Temporal.extractLifetime(element, g);
         if (sourceLt == null || sourceLt.isEmpty()) {
             return false;
         }

@@ -891,6 +891,10 @@ class Lifetime(object):
         return "lifetime[" + " | ".join("%d,%d" % (iv.start_millis, iv.end_millis) for iv in self.intervals) + "]"
 
 
+Lifetime.UNBOUNDED = Lifetime.unbounded()
+Lifetime.EMPTY = Lifetime.empty()
+
+
 class GeneralizedRelation(object):
     _ALLEN_ZONES = {
         Temporal.precedes: (0, 0),

@@ -42,6 +42,58 @@ public final class TinkerIndexHelper {
         return graph.edgeIndex.get(key, value);
     }
 
+    public static List<TinkerVertex> queryVertexConvexIndex(final AbstractTinkerGraph graph, final String key,
+                                                            final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
+                                                            final Object value) {
+        if (graph.vertexIndex instanceof TemporalIndex) {
+            return ((TemporalIndex<TinkerVertex>) graph.vertexIndex).getTemporalConvex(key, intervalRelation, value);
+        }
+        return Collections.emptyList();
+    }
+
+    public static List<TinkerEdge> queryEdgeConvexIndex(final AbstractTinkerGraph graph, final String key,
+                                                        final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
+                                                        final Object value) {
+        if (graph.edgeIndex instanceof TemporalIndex) {
+            return ((TemporalIndex<TinkerEdge>) graph.edgeIndex).getTemporalConvex(key, intervalRelation, value);
+        }
+        return Collections.emptyList();
+    }
+
+    public static int estimateTemporalCandidateCount(final AbstractTinkerGraph graph,
+                                                     final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                                     final String key,
+                                                     final java.util.function.BiPredicate<?, ?> predicate,
+                                                     final Object value) {
+        final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass)
+                ? graph.vertexIndex : graph.edgeIndex;
+        if (index instanceof TemporalIndex) {
+            return ((TemporalIndex<?>) index).estimateTemporalCandidateCount(key, predicate, value);
+        }
+        return -1;
+    }
+
+    public static int estimateTemporalConvexCandidateCount(final AbstractTinkerGraph graph,
+                                                           final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                                           final String key,
+                                                           final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
+                                                           final Object value) {
+        final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass)
+                ? graph.vertexIndex : graph.edgeIndex;
+        if (index instanceof TemporalIndex) {
+            return ((TemporalIndex<?>) index).estimateTemporalConvexCandidateCount(key, intervalRelation, value);
+        }
+        return -1;
+    }
+
+    public static boolean canQueryTemporallyConvex(final AbstractTinkerGraph graph,
+                                                   final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                                   final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation) {
+        final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass)
+                ? graph.vertexIndex : graph.edgeIndex;
+        return index instanceof TemporalIndex && TemporalIndex.supportsConvex(intervalRelation);
+    }
+
     /**
      * Determines if the index of the given element class can narrow down the candidates of a {@code Temporal}
      * predicate, which is only the case for a {@link TemporalIndex} and a predicate it
@@ -113,7 +165,7 @@ public final class TinkerIndexHelper {
         }
         final org.apache.tinkerpop.gremlin.structure.temporal.Lifetime queryLifetime;
         try {
-            queryLifetime = org.apache.tinkerpop.gremlin.process.traversal.Temporal.extractLifetime(referenceTarget);
+            queryLifetime = org.apache.tinkerpop.gremlin.process.traversal.Temporal.extractLifetime(referenceTarget, graph);
         } catch (final RuntimeException ignored) {
             return;
         }
@@ -135,6 +187,6 @@ public final class TinkerIndexHelper {
             return;
         }
         graph.tx().readWrite();
-        ((TinkerTransaction) graph.tx()).recordTemporalRead(elementClass, key, predicate::test);
+        ((TinkerTransaction) graph.tx()).recordTemporalRead(elementClass, key, lt -> predicate.test(lt, graph));
     }
 }

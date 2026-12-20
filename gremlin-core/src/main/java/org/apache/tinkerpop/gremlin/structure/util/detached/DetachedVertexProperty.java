@@ -21,9 +21,12 @@ package org.apache.tinkerpop.gremlin.structure.util.detached;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertexProperty;
 import org.apache.tinkerpop.gremlin.structure.util.ElementHelper;
 import org.apache.tinkerpop.gremlin.structure.util.Host;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertexProperty;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -39,6 +42,7 @@ public class DetachedVertexProperty<V> extends DetachedElement<VertexProperty<V>
 
     protected V value;
     protected transient DetachedVertex vertex;
+    private Lifetime temporalScope;
 
     private DetachedVertexProperty() {}
 
@@ -46,6 +50,13 @@ public class DetachedVertexProperty<V> extends DetachedElement<VertexProperty<V>
         super(vertexProperty);
         this.value = vertexProperty.value();
         this.vertex = DetachedFactory.detach(vertexProperty.element(), false);
+        if (vertexProperty instanceof TemporalVertexProperty) {
+            this.temporalScope = ((TemporalVertexProperty<?>) vertexProperty).getLifetime();
+        } else if (vertexProperty instanceof DetachedVertexProperty) {
+            this.temporalScope = ((DetachedVertexProperty<?>) vertexProperty).temporalScope;
+        } else if (vertexProperty instanceof ReferenceVertexProperty) {
+            this.temporalScope = ((ReferenceVertexProperty<?>) vertexProperty).getTemporalScope();
+        }
 
         // only serialize properties if requested, the graph supports it and there are meta properties present.
         // this prevents unnecessary object creation of a new HashMap which will just be empty.  it will use
@@ -86,6 +97,10 @@ public class DetachedVertexProperty<V> extends DetachedElement<VertexProperty<V>
             properties.entrySet().iterator().forEachRemaining(entry -> this.properties.put(entry.getKey(),
                     Collections.singletonList(new DetachedProperty<>(entry.getKey(), entry.getValue(), this))));
         }
+    }
+
+    public Lifetime getTemporalScope() {
+        return this.temporalScope;
     }
 
     @Override

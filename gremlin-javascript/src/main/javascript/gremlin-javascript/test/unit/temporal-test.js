@@ -504,5 +504,12 @@ describe('Temporal Support (T-TinkerPop)', function () {
     for (const bad of ['100:200,', ',100:200', '100:200,,300:400', ',,', '   ']) {
       assert.throws(() => Lifetime.fromTemporalIntervals(bad), /temporalIntervals/);
     }
+
+    // 4. Lifetime.UNBOUNDED and Lifetime.EMPTY static constants match factory methods and BigInt sentinel Interval
+    assert.ok(Lifetime.UNBOUNDED.equals(Lifetime.unbounded()));
+    assert.ok(Lifetime.EMPTY.equals(Lifetime.empty()));
+    const sentinelIv = new Interval(-9223372036854775808n, 9223372036854775807n);
+    assert.strictEqual(sentinelIv.startMillis, Lifetime.MIN_MILLIS);
+    assert.strictEqual(sentinelIv.endMillis, Lifetime.MAX_MILLIS);
   });
 });

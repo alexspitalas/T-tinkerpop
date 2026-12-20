@@ -19,6 +19,7 @@
 package org.apache.tinkerpop.gremlin.tinkergraph.structure;
 
 import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 
 import java.util.Collection;
@@ -193,6 +194,19 @@ final class TemporalIndexCore<K> {
                             candidates.addAll(tree.searchByStartTime(queryLifetime.getEndMillis(i)));
                         }
                         break;
+                    case starts:
+                    case startedBy:
+                    case eq:
+                        for (int i = 0; i < count; i++) {
+                            candidates.addAll(tree.searchByStartTime(queryLifetime.getStartMillis(i)));
+                        }
+                        break;
+                    case finishes:
+                    case finishedBy:
+                        for (int i = 0; i < count; i++) {
+                            candidates.addAll(tree.searchByEndTime(queryLifetime.getEndMillis(i)));
+                        }
+                        break;
                     default:
                         for (int i = 0; i < count; i++) {
                             candidates.addAll(tree.searchOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
@@ -200,6 +214,253 @@ final class TemporalIndexCore<K> {
                         break;
                 }
                 if (!unboundedElements.isEmpty() && TemporalIndex.canMatchUnbounded(temporalOp, queryLifetime)) {
+                    candidates.addAll(unboundedElements);
+                }
+            }
+            if (!invalidElements.isEmpty()) {
+                candidates.addAll(invalidElements);
+            }
+            return candidates;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /**
+     * Estimates in O(log M) time the exact number of interval-index entries (plus unbounded/invalid elements)
+     * that {@link #query(Temporal, Lifetime)} will visit.
+     */
+    int estimateCandidateCount(final Temporal temporalOp, final Lifetime queryLifetime) {
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return 0;
+        }
+        final int count = queryLifetime.getIntervalCount();
+        final long maxQueryStart = queryLifetime.getStartMillis(count - 1);
+        final long minQueryEnd = queryLifetime.getEndMillis(0);
+
+        lock.readLock().lock();
+        try {
+            if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
+                return 0;
+            }
+            long est = 0L;
+            if (!indexedLifetimes.isEmpty()) {
+                switch (temporalOp) {
+                    case precedes:
+                        est += tree.countEndingBefore(maxQueryStart);
+                        break;
+                    case meets:
+                        for (int i = 0; i < count; i++) {
+                            est += tree.countByEndTime(queryLifetime.getStartMillis(i));
+                        }
+                        break;
+                    case succeeds:
+                        est += tree.countStartingAfter(minQueryEnd);
+                        break;
+                    case metBy:
+                        for (int i = 0; i < count; i++) {
+                            est += tree.countByStartTime(queryLifetime.getEndMillis(i));
+                        }
+                        break;
+                    case starts:
+                    case startedBy:
+                    case eq:
+                        for (int i = 0; i < count; i++) {
+                            est += tree.countByStartTime(queryLifetime.getStartMillis(i));
+                        }
+                        break;
+                    case finishes:
+                    case finishedBy:
+                        for (int i = 0; i < count; i++) {
+                            est += tree.countByEndTime(queryLifetime.getEndMillis(i));
+                        }
+                        break;
+                    default:
+                        for (int i = 0; i < count; i++) {
+                            est += tree.countOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i));
+                        }
+                        break;
+                }
+                if (!unboundedElements.isEmpty() && TemporalIndex.canMatchUnbounded(temporalOp, queryLifetime)) {
+                    est += unboundedElements.size();
+                }
+            }
+            est += invalidElements.size();
+            return est > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) est;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    private enum ConvexProbeKind {
+        NONE,
+        BY_START_QS, BY_START_QE,
+        BY_END_QS, BY_END_QE,
+        OVERLAPS,
+        END_BEFORE_QS, END_AT_OR_BEFORE_QS, END_BEFORE_QE, END_AT_OR_BEFORE_QE,
+        START_AFTER_QE, START_AT_OR_AFTER_QE, START_AFTER_QS, START_AT_OR_AFTER_QS
+    }
+
+    private ConvexProbeKind selectBestConvexProbeUnlocked(final GeneralizedIntervalRelation rel, final long qS, final long qE) {
+        if (qS >= qE) {
+            return ConvexProbeKind.NONE;
+        }
+        final int l1 = rel.getLower().getZone(1);
+        final int u1 = rel.getUpper().getZone(1);
+        final int l2 = rel.getLower().getZone(2);
+        final int u2 = rel.getUpper().getZone(2);
+
+        ConvexProbeKind bestKind = ConvexProbeKind.NONE;
+        int bestCount = Integer.MAX_VALUE;
+
+        if (l1 == 1 && u1 == 1) {
+            final int c = tree.countByStartTime(qS);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.BY_START_QS; }
+        } else if (l1 == 3 && u1 == 3) {
+            final int c = tree.countByStartTime(qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.BY_START_QE; }
+        }
+        if (l2 == 1 && u2 == 1) {
+            final int c = tree.countByEndTime(qS);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.BY_END_QS; }
+        } else if (l2 == 3 && u2 == 3) {
+            final int c = tree.countByEndTime(qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.BY_END_QE; }
+        }
+        if (u1 <= 2 && l2 >= 2) {
+            final int c = tree.countOverlaps(qS, qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.OVERLAPS; }
+        }
+        if (u2 == 0) {
+            final int c = tree.countEndingBefore(qS);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.END_BEFORE_QS; }
+        } else if (u2 == 1) {
+            final int c = tree.countEndingAtOrBefore(qS);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.END_AT_OR_BEFORE_QS; }
+        } else if (u2 == 2) {
+            final int c = tree.countEndingBefore(qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.END_BEFORE_QE; }
+        } else if (u2 == 3) {
+            final int c = tree.countEndingAtOrBefore(qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.END_AT_OR_BEFORE_QE; }
+        }
+        if (l1 == 4) {
+            final int c = tree.countStartingAfter(qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.START_AFTER_QE; }
+        } else if (l1 == 3) {
+            final int c = tree.countStartingAtOrAfter(qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.START_AT_OR_AFTER_QE; }
+        } else if (l1 == 2) {
+            final int c = tree.countStartingAfter(qS);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.START_AFTER_QS; }
+        } else if (l1 == 1) {
+            final int c = tree.countStartingAtOrAfter(qS);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.START_AT_OR_AFTER_QS; }
+        }
+        return bestKind;
+    }
+
+    private int probeCountUnlocked(final ConvexProbeKind kind, final long qS, final long qE) {
+        switch (kind) {
+            case BY_START_QS: return tree.countByStartTime(qS);
+            case BY_START_QE: return tree.countByStartTime(qE);
+            case BY_END_QS: return tree.countByEndTime(qS);
+            case BY_END_QE: return tree.countByEndTime(qE);
+            case OVERLAPS: return tree.countOverlaps(qS, qE);
+            case END_BEFORE_QS: return tree.countEndingBefore(qS);
+            case END_AT_OR_BEFORE_QS: return tree.countEndingAtOrBefore(qS);
+            case END_BEFORE_QE: return tree.countEndingBefore(qE);
+            case END_AT_OR_BEFORE_QE: return tree.countEndingAtOrBefore(qE);
+            case START_AFTER_QE: return tree.countStartingAfter(qE);
+            case START_AT_OR_AFTER_QE: return tree.countStartingAtOrAfter(qE);
+            case START_AFTER_QS: return tree.countStartingAfter(qS);
+            case START_AT_OR_AFTER_QS: return tree.countStartingAtOrAfter(qS);
+            default: return Integer.MAX_VALUE;
+        }
+    }
+
+    private void executeConvexProbeUnlocked(final ConvexProbeKind kind, final long qS, final long qE, final Set<K> out) {
+        switch (kind) {
+            case BY_START_QS: out.addAll(tree.searchByStartTime(qS)); break;
+            case BY_START_QE: out.addAll(tree.searchByStartTime(qE)); break;
+            case BY_END_QS: out.addAll(tree.searchByEndTime(qS)); break;
+            case BY_END_QE: out.addAll(tree.searchByEndTime(qE)); break;
+            case OVERLAPS: out.addAll(tree.searchOverlaps(qS, qE)); break;
+            case END_BEFORE_QS: out.addAll(tree.searchEndingBefore(qS)); break;
+            case END_AT_OR_BEFORE_QS: out.addAll(tree.searchEndingAtOrBefore(qS)); break;
+            case END_BEFORE_QE: out.addAll(tree.searchEndingBefore(qE)); break;
+            case END_AT_OR_BEFORE_QE: out.addAll(tree.searchEndingAtOrBefore(qE)); break;
+            case START_AFTER_QE: out.addAll(tree.searchStartingAfter(qE)); break;
+            case START_AT_OR_AFTER_QE: out.addAll(tree.searchStartingAtOrAfter(qE)); break;
+            case START_AFTER_QS: out.addAll(tree.searchStartingAfter(qS)); break;
+            case START_AT_OR_AFTER_QS: out.addAll(tree.searchStartingAtOrAfter(qS)); break;
+            default: break;
+        }
+    }
+
+    /**
+     * Estimates in O(log M) time the exact minimum candidate-entry work to probe a convex
+     * {@code \Pi(2, 2)} relation, returning {@code -1} if any query sub-interval is not indexable.
+     */
+    int estimateConvexCandidateCount(final GeneralizedIntervalRelation rel, final Lifetime queryLifetime) {
+        if (!TemporalIndex.supportsConvex(rel) || queryLifetime == null || queryLifetime.isEmpty()) {
+            return -1;
+        }
+        final int count = queryLifetime.getIntervalCount();
+        lock.readLock().lock();
+        try {
+            if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
+                return 0;
+            }
+            long est = 0L;
+            if (!indexedLifetimes.isEmpty()) {
+                for (int i = 0; i < count; i++) {
+                    final long qS = queryLifetime.getStartMillis(i);
+                    final long qE = queryLifetime.getEndMillis(i);
+                    final ConvexProbeKind best = selectBestConvexProbeUnlocked(rel, qS, qE);
+                    if (best == ConvexProbeKind.NONE) {
+                        return -1;
+                    }
+                    est += probeCountUnlocked(best, qS, qE);
+                }
+                if (!unboundedElements.isEmpty() && TemporalIndex.canMatchUnboundedConvex(rel, queryLifetime)) {
+                    est += unboundedElements.size();
+                }
+            }
+            est += invalidElements.size();
+            return est > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) est;
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /**
+     * Probes the interval tree for candidate entries satisfying the convex {@code \Pi(2, 2)} lattice interval,
+     * selecting the lowest-cardinality endpoint/overlap probe per query sub-interval.
+     */
+    Set<K> queryConvex(final GeneralizedIntervalRelation rel, final Lifetime queryLifetime) {
+        if (!TemporalIndex.supportsConvex(rel) || queryLifetime == null || queryLifetime.isEmpty()) {
+            return Collections.emptySet();
+        }
+        final int count = queryLifetime.getIntervalCount();
+        lock.readLock().lock();
+        try {
+            if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
+                return Collections.emptySet();
+            }
+            final Set<K> candidates = new HashSet<>();
+            if (!indexedLifetimes.isEmpty()) {
+                for (int i = 0; i < count; i++) {
+                    final long qS = queryLifetime.getStartMillis(i);
+                    final long qE = queryLifetime.getEndMillis(i);
+                    final ConvexProbeKind best = selectBestConvexProbeUnlocked(rel, qS, qE);
+                    if (best == ConvexProbeKind.NONE) {
+                        candidates.addAll(indexedLifetimes.keySet());
+                        break;
+                    }
+                    executeConvexProbeUnlocked(best, qS, qE, candidates);
+                }
+                if (!unboundedElements.isEmpty() && TemporalIndex.canMatchUnboundedConvex(rel, queryLifetime)) {
                     candidates.addAll(unboundedElements);
                 }
             }

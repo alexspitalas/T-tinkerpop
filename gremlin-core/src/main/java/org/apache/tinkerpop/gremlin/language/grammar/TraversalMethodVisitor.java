@@ -2230,6 +2230,9 @@ public class TraversalMethodVisitor extends TraversalRootVisitor<GraphTraversal>
             final Object first = antlr.argumentVisitor.visitVariable(ctx.stringLiteralVarargs().stringNullableArgument(0).variable());
             if (first instanceof Number) {
                 final Object second = antlr.argumentVisitor.visitStringNullableArgument(ctx.stringLiteralVarargs().stringNullableArgument(1));
+                if (!(second instanceof Number)) {
+                    throw new GremlinParserException("sequentialPath() 2nd delay argument must be a Number");
+                }
                 final int total = ctx.stringLiteralVarargs().stringNullableArgument().size();
                 final String[] labels = new String[total - 2];
                 for (int i = 2; i < total; i++) {
@@ -2247,11 +2250,17 @@ public class TraversalMethodVisitor extends TraversalRootVisitor<GraphTraversal>
         final Object second = antlr.argumentVisitor.visitIntegerArgument(ctx.integerArgument(1));
         final String[] tail = antlr.genericVisitor.parseStringVarargs(ctx.stringLiteralVarargs());
         if (first instanceof String) {
+            if (second != null && !(second instanceof String)) {
+                throw new GremlinParserException("sequentialPath() edge label arguments must be Strings");
+            }
             final String[] labels = new String[2 + tail.length];
             labels[0] = (String) first;
             labels[1] = (String) second;
             System.arraycopy(tail, 0, labels, 2, tail.length);
             return graphTraversal.sequentialPath(labels);
+        }
+        if (!(first instanceof Number) || !(second instanceof Number)) {
+            throw new GremlinParserException("sequentialPath() delay bounds must be Numbers");
         }
         return graphTraversal.sequentialPath(((Number) first).longValue(), ((Number) second).longValue(), tail);
     }
@@ -2285,6 +2294,9 @@ public class TraversalMethodVisitor extends TraversalRootVisitor<GraphTraversal>
             System.arraycopy(tail, 0, labels, 1, tail.length);
             return graphTraversal.pairwiseContinuousPath(labels);
         }
+        if (!(first instanceof Boolean)) {
+            throw new GremlinParserException("pairwiseContinuousPath() monotone argument must be a Boolean");
+        }
         return graphTraversal.pairwiseContinuousPath((Boolean) first, tail);
     }
 
@@ -2301,8 +2313,14 @@ public class TraversalMethodVisitor extends TraversalRootVisitor<GraphTraversal>
             return graphTraversal.tbfs(target, (Date) initialTime);
         } else if (initialTime instanceof Number) {
             return graphTraversal.tbfs(target, ((Number) initialTime).longValue());
+        } else if (initialTime instanceof String || initialTime instanceof java.time.Instant) {
+            try {
+                return graphTraversal.tbfs(target, Lifetime.toTemporalMillis(initialTime));
+            } catch (final IllegalArgumentException ex) {
+                throw new GremlinParserException("Invalid tbfs() initialTime: " + initialTime, ex);
+            }
         }
-        throw new GremlinParserException("tbfs() initialTime must be a Number or Date");
+        throw new GremlinParserException("tbfs() initialTime must be a Number, Date, Instant, or temporal String");
     }
 
     @Override
@@ -2315,8 +2333,14 @@ public class TraversalMethodVisitor extends TraversalRootVisitor<GraphTraversal>
             return graphTraversal.tbfs((Date) initialTime, target, direction, labels);
         } else if (initialTime instanceof Number) {
             return graphTraversal.tbfs(((Number) initialTime).longValue(), target, direction, labels);
+        } else if (initialTime instanceof String || initialTime instanceof java.time.Instant) {
+            try {
+                return graphTraversal.tbfs(Lifetime.toTemporalMillis(initialTime), target, direction, labels);
+            } catch (final IllegalArgumentException ex) {
+                throw new GremlinParserException("Invalid tbfs() initialTime: " + initialTime, ex);
+            }
         }
-        throw new GremlinParserException("tbfs() initialTime must be a Number or Date");
+        throw new GremlinParserException("tbfs() initialTime must be a Number, Date, Instant, or temporal String");
     }
 
     @Override
@@ -2332,8 +2356,14 @@ public class TraversalMethodVisitor extends TraversalRootVisitor<GraphTraversal>
             return graphTraversal.temporalShortestPath(target, (Date) initialTime);
         } else if (initialTime instanceof Number) {
             return graphTraversal.temporalShortestPath(target, ((Number) initialTime).longValue());
+        } else if (initialTime instanceof String || initialTime instanceof java.time.Instant) {
+            try {
+                return graphTraversal.temporalShortestPath(target, Lifetime.toTemporalMillis(initialTime));
+            } catch (final IllegalArgumentException ex) {
+                throw new GremlinParserException("Invalid temporalShortestPath() initialTime: " + initialTime, ex);
+            }
         }
-        throw new GremlinParserException("temporalShortestPath() initialTime must be a Number or Date");
+        throw new GremlinParserException("temporalShortestPath() initialTime must be a Number, Date, Instant, or temporal String");
     }
 
 

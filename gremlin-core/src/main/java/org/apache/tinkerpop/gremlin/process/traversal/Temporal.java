@@ -19,14 +19,31 @@
 
 package org.apache.tinkerpop.gremlin.process.traversal;
 
+import org.apache.tinkerpop.gremlin.process.traversal.step.TraversalParent;
+import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Graph;
+import org.apache.tinkerpop.gremlin.structure.Vertex;
+import org.apache.tinkerpop.gremlin.structure.VertexProperty;
 import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedEdge;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedElement;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertex;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertexProperty;
+import org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceEdge;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceElement;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertexProperty;
 
 
 import java.util.Date;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * {@link Temporal} is a {@code BiPredicate} that implements Allen's Interval Algebra
@@ -527,6 +544,29 @@ public enum Temporal implements PBiPredicate<Object, Object> {
     }
 
     /**
+     * Resolves the non-empty {@link Graph} attached to {@code traversal} or any of its enclosing parent traversals,
+     * or returns {@code null} if none is attached.
+     */
+    public static Graph resolveGraph(final Traversal.Admin<?, ?> traversal) {
+        Traversal.Admin<?, ?> cur = traversal;
+        while (cur != null) {
+            if (cur.getGraph().isPresent()) {
+                final Graph g = cur.getGraph().get();
+                if (!(g instanceof EmptyGraph)) {
+                    return g;
+                }
+            }
+            final TraversalParent parent = cur.getParent();
+            if (parent instanceof Step) {
+                cur = ((Step<?, ?>) parent).getTraversal();
+            } else {
+                break;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Interprets a value as a {@link Lifetime}. Supported values are a {@link Lifetime}, an {@link Lifetime.Interval}
      * (wrapped as a single-interval {@link Lifetime}), an {@link Element} (read from its lifetime properties),
      * a {@link Date} or {@link java.time.Instant} or {@link Number} (a point interval), and the persisted
@@ -536,10 +576,83 @@ public enum Temporal implements PBiPredicate<Object, Object> {
      * @return the lifetime, or {@code null} if the value cannot be interpreted as one
      */
     public static Lifetime extractLifetime(final Object val) {
-        if (val instanceof Lifetime) {
+        return extractLifetime(val, null);
+    }
+
+    /**
+     * Interprets a value as a {@link Lifetime}, resolving {@link ReferenceElement} instances against {@code graph}
+     * when a non-empty {@link Graph} is available (and checking any explicit {@code temporalScope} carried by
+     * {@link ReferenceElement} or {@link DetachedElement}).
+     */
+    public static Lifetime extractLifetime(final Object val, final Graph graph) {
+        if (val == null) {
+            return null;
+        } else if (val instanceof Lifetime) {
             return (Lifetime) val;
         } else if (val instanceof Lifetime.Interval) {
             return Lifetime.from(java.util.Collections.singletonList((Lifetime.Interval) val));
+        } else if (val instanceof ReferenceElement) {
+            if (val instanceof ReferenceVertex && ((ReferenceVertex) val).getTemporalScope() != null) {
+                return ((ReferenceVertex) val).getTemporalScope();
+            }
+            if (val instanceof ReferenceEdge && ((ReferenceEdge) val).getTemporalScope() != null) {
+                return ((ReferenceEdge) val).getTemporalScope();
+            }
+            if (val instanceof ReferenceVertexProperty && ((ReferenceVertexProperty<?>) val).getTemporalScope() != null) {
+                return ((ReferenceVertexProperty<?>) val).getTemporalScope();
+            }
+            if (graph != null && !(graph instanceof EmptyGraph)) {
+                if (val instanceof Vertex) {
+                    final Iterator<Vertex> it = graph.vertices(((Vertex) val).id());
+                    try {
+                        return it.hasNext() ? Lifetime.getLifetimeFromProperties(it.next()) : Lifetime.empty();
+                    } finally {
+                        CloseableIterator.closeIterator(it);
+                    }
+                } else if (val instanceof Edge) {
+                    final Iterator<Edge> it = graph.edges(((Edge) val).id());
+                    try {
+                        return it.hasNext() ? Lifetime.getLifetimeFromProperties(it.next()) : Lifetime.empty();
+                    } finally {
+                        CloseableIterator.closeIterator(it);
+                    }
+                } else if (val instanceof VertexProperty) {
+                    final VertexProperty<?> refVp = (VertexProperty<?>) val;
+                    final Iterator<Vertex> vit = refVp.element() != null
+                            ? graph.vertices(refVp.element().id())
+                            : graph.vertices();
+                    try {
+                        while (vit.hasNext()) {
+                            final Iterator<? extends VertexProperty<?>> pit = vit.next().properties(refVp.key());
+                            try {
+                                while (pit.hasNext()) {
+                                    final VertexProperty<?> vp = pit.next();
+                                    if (Objects.equals(vp.id(), refVp.id())) {
+                                        return Lifetime.getLifetimeFromProperties(vp);
+                                    }
+                                }
+                            } finally {
+                                CloseableIterator.closeIterator(pit);
+                            }
+                        }
+                        return Lifetime.empty();
+                    } finally {
+                        CloseableIterator.closeIterator(vit);
+                    }
+                }
+            }
+            return Lifetime.getLifetimeFromProperties((Element) val);
+        } else if (val instanceof DetachedElement) {
+            if (val instanceof DetachedVertex && ((DetachedVertex) val).getTemporalScope() != null) {
+                return ((DetachedVertex) val).getTemporalScope();
+            }
+            if (val instanceof DetachedEdge && ((DetachedEdge) val).getTemporalScope() != null) {
+                return ((DetachedEdge) val).getTemporalScope();
+            }
+            if (val instanceof DetachedVertexProperty && ((DetachedVertexProperty<?>) val).getTemporalScope() != null) {
+                return ((DetachedVertexProperty<?>) val).getTemporalScope();
+            }
+            return Lifetime.getLifetimeFromProperties((Element) val);
         } else if (val instanceof Element) {
             return Lifetime.getLifetimeFromProperties((Element) val);
         } else if (val instanceof Date || val instanceof java.time.Instant || val instanceof Number) {

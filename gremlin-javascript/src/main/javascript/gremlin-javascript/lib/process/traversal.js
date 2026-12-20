@@ -786,6 +786,8 @@ class Lifetime {
 
 Lifetime.MIN_MILLIS = MIN_MILLIS;
 Lifetime.MAX_MILLIS = MAX_MILLIS;
+Lifetime.UNBOUNDED = Lifetime.unbounded();
+Lifetime.EMPTY = Lifetime.empty();
 
 const ALLEN_ZONES = {
   precedes: [0, 0],

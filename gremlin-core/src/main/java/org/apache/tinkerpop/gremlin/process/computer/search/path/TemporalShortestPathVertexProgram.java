@@ -46,6 +46,7 @@ import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
 import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceFactory;
 import org.apache.tinkerpop.gremlin.util.NumberHelper;
@@ -93,11 +94,14 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
     private static final String STATE = "gremlin.temporalShortestPathVertexProgram.state";
     private static final String PATHS = "gremlin.temporalShortestPathVertexProgram.paths";
     private static final String CAUSAL_TIMES = "gremlin.temporalShortestPathVertexProgram.causalTimes";
+    private static final String NEIGHBOR_LIFETIMES = "gremlin.temporalShortestPathVertexProgram.neighborLifetimes";
     private static final String VOTE_TO_HALT = "gremlin.temporalShortestPathVertexProgram.voteToHalt";
 
+    private static final int EXCHANGE_LIFETIMES = -1;
     private static final int SEARCH = 0;
     private static final int COLLECT_PATHS = 1;
     private static final int UPDATE_HALTED_TRAVERSERS = 2;
+    private static final int INIT_SEARCH = 3;
 
     public static final PureTraversal<Vertex, ?> DEFAULT_VERTEX_FILTER_TRAVERSAL = new PureTraversal<>(
             __.<Vertex> identity().asAdmin()); // todo: new IdentityTraversal<>()
@@ -134,6 +138,7 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
     private static final Set<VertexComputeKey> VERTEX_COMPUTE_KEYS = new HashSet<>(Arrays.asList(
             VertexComputeKey.of(PATHS, true),
             VertexComputeKey.of(CAUSAL_TIMES, true),
+            VertexComputeKey.of(NEIGHBOR_LIFETIMES, true),
             VertexComputeKey.of(TraversalVertexProgram.HALTED_TRAVERSERS, false)));
 
     private final Set<MemoryComputeKey> memoryComputeKeys = new HashSet<>(Arrays.asList(
@@ -277,13 +282,21 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
     @Override
     public void setup(final Memory memory) {
         memory.set(VOTE_TO_HALT, true);
-        memory.set(STATE, SEARCH);
+        memory.set(STATE, EXCHANGE_LIFETIMES);
     }
 
     @Override
     public void execute(final Vertex vertex, final Messenger<Triplet<Path, Edge, Pair<Long, Long>>> messenger, final Memory memory) {
 
-        switch (memory.<Integer>get(STATE)) {
+        final int state = memory.<Integer>get(STATE);
+        switch (state) {
+
+            case EXCHANGE_LIFETIMES:
+                // Copy halted traversers from memory to the respective vertices so later supersteps can
+                // always expect the HALTED_TRAVERSERS property to be available.
+                copyHaltedTraversersFromMemory(vertex);
+                broadcastVertexLifetime(vertex, messenger);
+                return;
 
             case COLLECT_PATHS:
                 collectShortestPaths(vertex, memory);
@@ -296,15 +309,15 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
 
         boolean voteToHalt = true;
 
-        if (memory.isInitialIteration()) {
+        if (state == INIT_SEARCH) {
 
-            // Use the first iteration to copy halted traversers from the halted traverser index to the respective
-            // vertices. This way the rest of the code can be simplified and always expect the HALTED_TRAVERSERS
-            // property to be available (if halted traversers exist for this vertex).
-            copyHaltedTraversersFromMemory(vertex);
+            storeNeighborLifetimes(vertex, messenger);
 
             // ignore vertices that don't pass the start-vertex filter
-            if (!isStartVertex(vertex)) return;
+            if (!isStartVertex(vertex)) {
+                memory.add(VOTE_TO_HALT, true);
+                return;
+            }
 
             // start to track paths for all valid start-vertices
             final Map<Vertex, Pair<Number, Set<Path>>> paths = new HashMap<>();
@@ -338,6 +351,11 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
                     vertex.<Map<Vertex, Pair<Number, Set<Path>>>>property(CAUSAL_TIMES).orElseGet(HashMap::new);
             final Iterator<Triplet<Path, Edge, Pair<Long, Long>>> iterator = messenger.receiveMessages();
 
+            // Defer edge propagation until all messages in this superstep have been relaxed so that
+            // message arrival order across parallel workers cannot cause dominated paths to be broadcast.
+            boolean anyPathsUpdated = false;
+            Map<Vertex, Pair<Number, Set<Path>>> pendingPropagations = null;
+
             while (iterator.hasNext()) {
 
                 final Triplet<Path, Edge, Pair<Long, Long>> triplet = iterator.next();
@@ -349,8 +367,6 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
                 final Vertex sourceVertex = sourcePath.get(0);
 
                 Path candidatePath = null;
-                boolean pathsUpdated = false;
-                boolean shouldPropagate = false;
 
                 // already know a path coming from this source vertex?
                 if (paths.containsKey(sourceVertex)) {
@@ -375,11 +391,11 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
                                 final Set<Path> pathSet = new HashSet<>();
                                 pathSet.add(candidatePath);
                                 paths.put(sourceVertex, Pair.with(distance, pathSet));
-                                pathsUpdated = true;
+                                anyPathsUpdated = true;
                             } else if (paths.get(sourceVertex).getValue1().add(candidatePath)) {
                                 // if the path length is equal to the current shortest path's length, add the new path
                                 // to the set of shortest paths
-                                pathsUpdated = true;
+                                anyPathsUpdated = true;
                             }
                         }
                     }
@@ -390,7 +406,7 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
                         final Set<Path> pathSet = new HashSet<>();
                         pathSet.add(candidatePath);
                         paths.put(sourceVertex, Pair.with(distance, pathSet));
-                        pathsUpdated = true;
+                        anyPathsUpdated = true;
                     }
                 }
 
@@ -422,22 +438,35 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
                             final Set<Path> causalPathSet = new HashSet<>();
                             causalPathSet.add(candidatePath);
                             causalTimes.put(sourceVertex, Pair.with(nextCausalTime, causalPathSet));
-                            shouldPropagate = true;
+                            if (pendingPropagations == null) {
+                                pendingPropagations = new HashMap<>();
+                            }
+                            final Set<Path> propSet = new HashSet<>();
+                            propSet.add(candidatePath);
+                            pendingPropagations.put(sourceVertex, Pair.with(nextCausalTime, propSet));
                         } else if (currentBestCausalPair.getValue1().add(candidatePath)) {
-                            shouldPropagate = true;
+                            if (pendingPropagations == null) {
+                                pendingPropagations = new HashMap<>();
+                            }
+                            pendingPropagations.computeIfAbsent(sourceVertex,
+                                    k -> Pair.with(nextCausalTime, new HashSet<>())).getValue1().add(candidatePath);
                         }
                     }
                 }
+            }
 
-                if (pathsUpdated) {
-                    vertex.property(VertexProperty.Cardinality.single, PATHS, paths);
+            if (anyPathsUpdated || pendingPropagations != null) {
+                vertex.property(VertexProperty.Cardinality.single, PATHS, paths);
+            }
+            if (pendingPropagations != null) {
+                vertex.property(VertexProperty.Cardinality.single, CAUSAL_TIMES, causalTimes);
+                for (final Pair<Number, Set<Path>> prop : pendingPropagations.values()) {
+                    final Number bestCausalTime = prop.getValue0();
+                    for (final Path propPath : prop.getValue1()) {
+                        processEdges(vertex, propPath, bestCausalTime, messenger);
+                    }
                 }
-                if (shouldPropagate) {
-                    vertex.property(VertexProperty.Cardinality.single, PATHS, paths);
-                    vertex.property(VertexProperty.Cardinality.single, CAUSAL_TIMES, causalTimes);
-                    processEdges(vertex, candidatePath, nextCausalTime, messenger);
-                    voteToHalt = false;
-                }
+                voteToHalt = false;
             }
         }
 
@@ -447,12 +476,26 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
 
     @Override
     public boolean terminate(final Memory memory) {
-        if (memory.isInitialIteration() && this.haltedTraversersIndex != null) {
-            this.haltedTraversersIndex.clear();
+        final int state = memory.get(STATE);
+        if (state == EXCHANGE_LIFETIMES) {
+            if (this.haltedTraversersIndex != null) {
+                this.haltedTraversersIndex.clear();
+            }
+            memory.set(STATE, INIT_SEARCH);
+            memory.set(VOTE_TO_HALT, true);
+            return false;
         }
         final boolean voteToHalt = memory.get(VOTE_TO_HALT);
+        if (state == INIT_SEARCH) {
+            if (voteToHalt) {
+                memory.set(STATE, COLLECT_PATHS);
+            } else {
+                memory.set(STATE, SEARCH);
+                memory.set(VOTE_TO_HALT, true);
+            }
+            return false;
+        }
         if (voteToHalt) {
-            final int state = memory.get(STATE);
             if (state == COLLECT_PATHS) {
                 // After paths were collected,
                 // a) the VP is done in standalone mode (paths will be in memory) or
@@ -552,9 +595,91 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
         return filterTraversal.hasNext();
     }
 
+    private void broadcastVertexLifetime(final Vertex vertex,
+                                         final Messenger<Triplet<Path, Edge, Pair<Long, Long>>> messenger) {
+        if (!Lifetime.hasLifetimeProperties(vertex)) {
+            return;
+        }
+        final Lifetime vLt = Lifetime.getLifetimeFromProperties(vertex);
+        if (vLt.isUnbounded()) {
+            return;
+        }
+        final Map<Object, Vertex> neighbors = new HashMap<>();
+        final Iterator<Edge> edges = vertex.edges(Direction.BOTH);
+        try {
+            while (edges.hasNext()) {
+                final Edge edge = edges.next();
+                Vertex otherV = edge.inVertex();
+                if (otherV.equals(vertex)) {
+                    otherV = edge.outVertex();
+                }
+                if (!otherV.equals(vertex)) {
+                    neighbors.putIfAbsent(otherV.id(), ReferenceFactory.detach(otherV));
+                }
+            }
+        } finally {
+            CloseableIterator.closeIterator(edges);
+        }
+        if (neighbors.isEmpty()) {
+            return;
+        }
+        final Path selfPath = makePath(vertex);
+        if (vLt.isEmpty()) {
+            final Triplet<Path, Edge, Pair<Long, Long>> emptyMsg = Triplet.with(selfPath, null, Pair.with(1L, 0L));
+            for (final Vertex neighbor : neighbors.values()) {
+                messenger.sendMessage(MessageScope.Global.of(neighbor), emptyMsg);
+            }
+            return;
+        }
+        final int count = vLt.getIntervalCount();
+        for (final Vertex neighbor : neighbors.values()) {
+            final MessageScope.Global scope = MessageScope.Global.of(neighbor);
+            for (int i = 0; i < count; i++) {
+                messenger.sendMessage(scope,
+                        Triplet.with(selfPath, null, Pair.with(vLt.getStartMillis(i), vLt.getEndMillis(i))));
+            }
+        }
+    }
+
+    private void storeNeighborLifetimes(final Vertex vertex,
+                                        final Messenger<Triplet<Path, Edge, Pair<Long, Long>>> messenger) {
+        final Iterator<Triplet<Path, Edge, Pair<Long, Long>>> messages = messenger.receiveMessages();
+        if (!messages.hasNext()) {
+            return;
+        }
+        final Map<Object, List<Lifetime.Interval>> collected = new HashMap<>();
+        final Set<Object> emptyNeighbors = new HashSet<>();
+        while (messages.hasNext()) {
+            final Triplet<Path, Edge, Pair<Long, Long>> msg = messages.next();
+            final Vertex sender = msg.getValue0().get(0);
+            final Pair<Long, Long> bounds = msg.getValue2();
+            final long s = bounds.getValue0();
+            final long e = bounds.getValue1();
+            if (s > e) {
+                emptyNeighbors.add(sender.id());
+            } else {
+                collected.computeIfAbsent(sender.id(), k -> new ArrayList<>()).add(new Lifetime.Interval(s, e));
+            }
+        }
+        final Map<Object, Lifetime> neighborLifetimes = new HashMap<>(collected.size() + emptyNeighbors.size());
+        for (final Object emptyId : emptyNeighbors) {
+            neighborLifetimes.put(emptyId, Lifetime.EMPTY);
+        }
+        for (final Map.Entry<Object, List<Lifetime.Interval>> entry : collected.entrySet()) {
+            if (!emptyNeighbors.contains(entry.getKey())) {
+                neighborLifetimes.put(entry.getKey(), Lifetime.from(entry.getValue()));
+            }
+        }
+        if (!neighborLifetimes.isEmpty()) {
+            vertex.property(VertexProperty.Cardinality.single, NEIGHBOR_LIFETIMES, neighborLifetimes);
+        }
+    }
+
     private void processEdges(final Vertex vertex, final Path currentPath, final Number currentDistance,
                               final Messenger<Triplet<Path, Edge, Pair<Long, Long>>> messenger) {
 
+        final Map<Object, Lifetime> neighborLifetimes =
+                vertex.<Map<Object, Lifetime>>property(NEIGHBOR_LIFETIMES).orElse(null);
         final Traversal.Admin<Vertex, Edge> edgeTraversal = this.edgeTraversal.getPure();
         edgeTraversal.addStart(edgeTraversal.getTraverserGenerator().generate(vertex, edgeTraversal.getStartStep(), 1));
 
@@ -568,6 +693,12 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
             if (currentPath.objects().contains(otherV)) continue;
 
             Lifetime lifetime = org.apache.tinkerpop.gremlin.util.LifetimeHelper.resolveEffectiveLifetime(edge);
+            if (neighborLifetimes != null && !lifetime.isEmpty()) {
+                final Lifetime neighborLt = neighborLifetimes.get(otherV.id());
+                if (neighborLt != null) {
+                    lifetime = lifetime.intersection(neighborLt);
+                }
+            }
             if (lifetime.isEmpty()) continue;
 
             long cTime = currentDistance.longValue();

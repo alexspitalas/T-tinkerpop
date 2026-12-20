@@ -24,10 +24,14 @@ import org.apache.tinkerpop.gremlin.process.traversal.util.AndP;
 import org.apache.tinkerpop.gremlin.process.traversal.util.ConnectiveP;
 import org.apache.tinkerpop.gremlin.process.traversal.util.OrP;
 import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedElement;
+import org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceElement;
 
 import java.io.Serializable;
 import java.util.Collection;
@@ -113,7 +117,51 @@ public class HasContainer implements Serializable, Cloneable, Predicate<Element>
     }
 
     protected boolean testValue(final Property property) {
+        if (this.predicate instanceof TemporalP) {
+            return ((TemporalP) this.predicate).test(property.value(), safeGraphOf(property.element()));
+        }
+        if (this.predicate instanceof ConnectiveP && hasAnyTemporalPredicate(this.predicate)) {
+            return testPredicateWithGraph(property.value(), this.predicate, safeGraphOf(property.element()));
+        }
         return this.predicate.test(property.value());
+    }
+
+    private static Graph safeGraphOf(final Element element) {
+        if (element != null && !(element instanceof ReferenceElement) && !(element instanceof DetachedElement)) {
+            try {
+                final Graph g = element.graph();
+                return (g != null && !(g instanceof EmptyGraph)) ? g : null;
+            } catch (final RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static boolean testPredicateWithGraph(final Object value, final P<?> p, final Graph graph) {
+        if (p instanceof TemporalP) {
+            return ((TemporalP) p).test(value, graph);
+        }
+        if (p instanceof AndP) {
+            final List<? extends P<?>> children = ((AndP<?>) p).getPredicates();
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (!testPredicateWithGraph(value, children.get(i), graph)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (p instanceof OrP) {
+            final List<? extends P<?>> children = ((OrP<?>) p).getPredicates();
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (testPredicateWithGraph(value, children.get(i), graph)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return ((P) p).test(value);
     }
 
     protected boolean testKey(final Property property) {
@@ -197,7 +245,7 @@ public class HasContainer implements Serializable, Cloneable, Predicate<Element>
         final Iterator<? extends Property> itty = element.properties(this.key);
         try {
             while (itty.hasNext()) {
-                if (((P) p).test(itty.next().value())) {
+                if (testPredicateWithGraph(itty.next().value(), p, safeGraphOf(element))) {
                     return true;
                 }
             }

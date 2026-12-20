@@ -104,7 +104,7 @@ public class GremlinServerAuthzIntegrateTest extends AbstractGremlinServerIntegr
         authzSettings.config = new HashMap<>();
         final String yamlName = "org/apache/tinkerpop/gremlin/server/allow-list.yaml";
         final String yamlHttpName = "org/apache/tinkerpop/gremlin/server/allow-list-http-anonymous.yaml";
-        final String file = Objects.requireNonNull(getClass().getClassLoader().getResource(yamlName)).getFile();
+        final String file = resolveResourcePath(yamlName);
         authzSettings.config.put(AllowListAuthorizer.KEY_AUTHORIZATION_ALLOWLIST, file);
 
         settings.ssl = sslConfig;
@@ -130,11 +130,19 @@ public class GremlinServerAuthzIntegrateTest extends AbstractGremlinServerIntegr
                 authSettings.authenticator = AllowAllAuthenticator.class.getName();
                 authSettings.authenticationHandler = SaslAndHttpBasicAuthenticationHandler.class.getName();
                 authSettings.config = null;
-                final String fileHttp = Objects.requireNonNull(getClass().getClassLoader().getResource(yamlHttpName)).getFile();
+                final String fileHttp = resolveResourcePath(yamlHttpName);
                 authzSettings.config.put(AllowListAuthorizer.KEY_AUTHORIZATION_ALLOWLIST, fileHttp);
                 break;
         }
         return settings;
+    }
+
+    private String resolveResourcePath(final String resourceName) {
+        try {
+            return java.nio.file.Paths.get(Objects.requireNonNull(getClass().getClassLoader().getResource(resourceName)).toURI()).toString();
+        } catch (final java.net.URISyntaxException e) {
+            throw new IllegalStateException("Failed to resolve test resource: " + resourceName, e);
+        }
     }
 
     @Test

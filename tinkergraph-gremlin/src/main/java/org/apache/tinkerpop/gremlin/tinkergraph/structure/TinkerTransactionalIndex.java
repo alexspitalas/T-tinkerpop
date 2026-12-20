@@ -22,6 +22,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
 import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 
 import java.util.ArrayList;
@@ -285,7 +286,7 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         if (!(predicate instanceof Temporal)) {
             return get(key, value);
         }
-        final Lifetime queryLifetime = Temporal.extractLifetime(value);
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return Collections.emptyList();
         }
@@ -388,6 +389,193 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         }
 
         return results;
+    }
+
+    @Override
+    public List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        graph.tx().readWrite();
+        if (!TemporalIndex.supportsConvex(intervalRelation)) {
+            return Collections.emptyList();
+        }
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return Collections.emptyList();
+        }
+        final TinkerTransaction tx = (TinkerTransaction) graph.tx();
+        final long startSeq = tx.getStartSequence();
+        tx.recordTemporalRead(this.indexClass, key,
+                lt -> matchesConvexLifetime(lt, intervalRelation, queryLifetime));
+
+        final TemporalIndexCore<TinkerElementContainer<T>> store = committedTemporal.get(key);
+        final Map<String, Map<Object, TxTemporalEntry<T>>> perKey = txTemporal.get();
+        final Map<Object, TxTemporalEntry<T>> txMap = perKey != null ? perKey.get(key) : null;
+
+        if (store == null && (txMap == null || txMap.isEmpty()) && tx.getReadElements().isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        final long expectedGen = currentGeneration(key);
+        final List<T> results = new ArrayList<>();
+        final Set<Object> seenIds = new HashSet<>();
+
+        if (store != null) {
+            tx.commitVisibilityLock.readLock().lock();
+            try {
+                final Set<TinkerElementContainer<T>> committedMatches = store.queryConvex(intervalRelation, queryLifetime);
+                for (final TinkerElementContainer<T> container : committedMatches) {
+                    if (container.isDeleted()) {
+                        continue;
+                    }
+                    if (txMap != null) {
+                        final TxTemporalEntry<T> txEntry = txMap.get(container.getElementId());
+                        if (txEntry != null && txEntry.generation == expectedGen) {
+                            continue;
+                        }
+                    }
+                    if (container.isReadInCurrentTx() && !container.isChanged()) {
+                        continue;
+                    }
+                    if (!container.isChanged() && container.getCreatedCommitSeq() > startSeq) {
+                        continue;
+                    }
+                    final T elem = container.getWithClone(tx);
+                    if (elem != null && !elem.removed && seenIds.add(elem.id())) {
+                        results.add(elem);
+                    }
+                }
+            } finally {
+                tx.commitVisibilityLock.readLock().unlock();
+            }
+        }
+
+        for (final TinkerElementContainer rawRead : tx.getReadElements()) {
+            if (rawRead.isDeleted() || rawRead.isChanged()) {
+                continue;
+            }
+            if (txMap != null) {
+                final TxTemporalEntry<T> txEntry = txMap.get(rawRead.getElementId());
+                if (txEntry != null && txEntry.generation == expectedGen) {
+                    continue;
+                }
+            }
+            final Object mod = rawRead.getModified();
+            if (mod == null || !indexClass.isAssignableFrom(mod.getClass())) {
+                continue;
+            }
+            final T snapshot = (T) mod;
+            if (snapshot.removed || seenIds.contains(snapshot.id())) {
+                continue;
+            }
+            if (matchesSnapshotConvex(snapshot, key, intervalRelation, queryLifetime) && seenIds.add(snapshot.id())) {
+                results.add(snapshot);
+            }
+        }
+
+        if (txMap != null && !txMap.isEmpty()) {
+            for (final TxTemporalEntry<T> entry : txMap.values()) {
+                if (entry.generation != expectedGen || !isActiveTxElement(entry.element)) {
+                    continue;
+                }
+                if (entry.invalid) {
+                    if (seenIds.add(entry.element.id())) {
+                        results.add(entry.element);
+                    }
+                    continue;
+                }
+                for (final Lifetime lt : entry.lifetimes) {
+                    if (matchesConvexLifetime(lt, intervalRelation, queryLifetime)) {
+                        if (seenIds.add(entry.element.id())) {
+                            results.add(entry.element);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private static boolean matchesConvexLifetime(final Lifetime lt,
+                                                 final GeneralizedIntervalRelation rel,
+                                                 final Lifetime queryLifetime) {
+        if (lt == null || lt.isEmpty()) {
+            return false;
+        }
+        if (rel.test(lt, queryLifetime)) {
+            return true;
+        }
+        final long[] r1 = lt.getRawIntervals();
+        final long[] r2 = queryLifetime.getRawIntervals();
+        final int n1 = r1.length >>> 1;
+        final int n2 = r2.length >>> 1;
+        for (int i = 0; i < n1; i++) {
+            final long xS = r1[i << 1];
+            final long xE = r1[(i << 1) + 1];
+            for (int j = 0; j < n2; j++) {
+                if (rel.testIntervalPair(xS, xE, r2[j << 1], r2[(j << 1) + 1])) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesSnapshotConvex(final T snapshot,
+                                          final String key,
+                                          final GeneralizedIntervalRelation rel,
+                                          final Lifetime queryLifetime) {
+        if (Lifetime.TEMPORAL_INTERVALS.equals(key)) {
+            final Lifetime lt = TemporalIndex.resolveElementLifetimeForIndex(snapshot);
+            if (lt == null) {
+                return TemporalIndex.hasInvalidElementLifetime(snapshot);
+            }
+            return matchesConvexLifetime(lt, rel, queryLifetime);
+        }
+        for (final Lifetime lt : TemporalIndex.collectCustomLifetimes(snapshot, key)) {
+            if (matchesConvexLifetime(lt, rel, queryLifetime)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value) {
+        if (!(predicate instanceof Temporal) || !TemporalIndex.supports(predicate)) {
+            return -1;
+        }
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return 0;
+        }
+        final TemporalIndexCore<TinkerElementContainer<T>> store = committedTemporal.get(key);
+        int est = store == null ? 0 : store.estimateCandidateCount((Temporal) predicate, queryLifetime);
+        final Map<String, Map<Object, TxTemporalEntry<T>>> perKey = txTemporal.get();
+        final Map<Object, TxTemporalEntry<T>> txMap = perKey != null ? perKey.get(key) : null;
+        if (txMap != null) {
+            est = (int) Math.min(Integer.MAX_VALUE, (long) est + txMap.size());
+        }
+        return est;
+    }
+
+    @Override
+    public int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        if (!TemporalIndex.supportsConvex(intervalRelation)) {
+            return -1;
+        }
+        final Lifetime queryLifetime = Temporal.extractLifetime(value, this.graph);
+        if (queryLifetime == null || queryLifetime.isEmpty()) {
+            return 0;
+        }
+        final TemporalIndexCore<TinkerElementContainer<T>> store = committedTemporal.get(key);
+        final int est = store == null ? 0 : store.estimateConvexCandidateCount(intervalRelation, queryLifetime);
+        if (est < 0) {
+            return -1;
+        }
+        final Map<String, Map<Object, TxTemporalEntry<T>>> perKey = txTemporal.get();
+        final Map<Object, TxTemporalEntry<T>> txMap = perKey != null ? perKey.get(key) : null;
+        return txMap == null ? est : (int) Math.min(Integer.MAX_VALUE, (long) est + txMap.size());
     }
 
     private boolean matchesSnapshotTemporal(final T snapshot,

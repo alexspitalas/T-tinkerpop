@@ -149,7 +149,7 @@ public final class JavascriptTranslator implements Translator.ScriptTranslator {
                     return script.append("Lifetime.fromTemporalIntervals(\"").append(lt.toTemporalIntervalsString()).append("\")");
                 } else if (object instanceof Lifetime.Interval) {
                     final Lifetime.Interval iv = (Lifetime.Interval) object;
-                    return script.append("new Interval(" + iv.getStartMillis() + ", " + iv.getEndMillis() + ")");
+                    return script.append("new Interval(" + formatJsMillis(iv.getStartMillis()) + ", " + formatJsMillis(iv.getEndMillis()) + ")");
                 } else if (object instanceof GeneralizedRelation) {
                     return appendGeneralizedRelation((GeneralizedRelation) object);
                 } else if (object instanceof GeneralizedIntervalRelation) {
@@ -165,6 +165,12 @@ public final class JavascriptTranslator implements Translator.ScriptTranslator {
                 }
             }
             return super.convertToScript(object);
+        }
+
+        private static String formatJsMillis(final long millis) {
+            return (millis < -9007199254740991L || millis > 9007199254740991L)
+                    ? millis + "n"
+                    : Long.toString(millis);
         }
 
         private Script appendGeneralizedRelation(final GeneralizedRelation rel) {

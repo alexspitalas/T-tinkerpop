@@ -19,9 +19,14 @@
 
 package org.apache.tinkerpop.gremlin.process.traversal;
 
+import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedElement;
+import org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceElement;
 
 import java.util.List;
 import java.util.Objects;
@@ -120,24 +125,43 @@ public class TemporalP extends P<Object> {
 
     @Override
     public boolean test(final Object testValue) {
-        final Lifetime l1 = Temporal.extractLifetime(testValue);
-        final Lifetime l2 = Temporal.extractLifetime(this.value);
+        return test(testValue, null);
+    }
+
+    public boolean test(final Object testValue, final Graph fallbackGraph) {
+        final Graph g = fallbackGraph != null ? fallbackGraph : inferGraph(testValue, this.value);
+        final Lifetime l1 = Temporal.extractLifetime(testValue, g);
+        final Lifetime l2 = Temporal.extractLifetime(this.value, g);
         if (l1 == null || l2 == null || l1.isEmpty() || l2.isEmpty()) {
             return false;
         }
-        final boolean matched = evaluatePositive(testValue);
+        final boolean matched = evaluatePositive(l1, l2);
         return this.negated ? !matched : matched;
     }
 
-    private boolean evaluatePositive(final Object testValue) {
+    private static Graph inferGraph(final Object a, final Object b) {
+        final Graph g1 = safeGraphOf(a);
+        return g1 != null ? g1 : safeGraphOf(b);
+    }
+
+    private static Graph safeGraphOf(final Object obj) {
+        if (obj instanceof Element && !(obj instanceof ReferenceElement) && !(obj instanceof DetachedElement)) {
+            try {
+                final Graph g = ((Element) obj).graph();
+                return (g != null && !(g instanceof EmptyGraph)) ? g : null;
+            } catch (final RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private boolean evaluatePositive(final Lifetime l1, final Lifetime l2) {
         if (this.biPredicate == Temporal.generalized) {
             if (this.generalizedRelation != null) {
                 if (this.quantifier == Temporal.Quantifier.ANY
                         && this.generalizedRelation.getP() <= 2
                         && this.generalizedRelation.getQ() <= 2) {
-                    final Lifetime l1 = Temporal.extractLifetime(testValue);
-                    final Lifetime l2 = Temporal.extractLifetime(this.value);
-                    if (l1 == null || l2 == null || l1.isEmpty() || l2.isEmpty()) return false;
                     final long[] r1 = l1.getRawIntervals();
                     final long[] r2 = l2.getRawIntervals();
                     final int n1 = r1.length >>> 1;
@@ -153,15 +177,12 @@ public class TemporalP extends P<Object> {
                     }
                     return false;
                 }
-                return this.generalizedRelation.test(testValue, this.value);
+                return this.generalizedRelation.test(l1, l2);
             }
             if (this.generalizedIntervalRelation != null) {
                 if (this.quantifier == Temporal.Quantifier.ANY
                         && this.generalizedIntervalRelation.getP() <= 2
                         && this.generalizedIntervalRelation.getQ() <= 2) {
-                    final Lifetime l1 = Temporal.extractLifetime(testValue);
-                    final Lifetime l2 = Temporal.extractLifetime(this.value);
-                    if (l1 == null || l2 == null || l1.isEmpty() || l2.isEmpty()) return false;
                     final long[] r1 = l1.getRawIntervals();
                     final long[] r2 = l2.getRawIntervals();
                     final int n1 = r1.length >>> 1;
@@ -177,13 +198,13 @@ public class TemporalP extends P<Object> {
                     }
                     return false;
                 }
-                return this.generalizedIntervalRelation.test(testValue, this.value);
+                return this.generalizedIntervalRelation.test(l1, l2);
             }
         }
-        if (this.quantifier == Temporal.Quantifier.ANY && this.biPredicate instanceof Temporal) {
-            return ((Temporal) this.biPredicate).testAny(testValue, this.value);
+        if (this.biPredicate instanceof Temporal) {
+            return ((Temporal) this.biPredicate).test(l1, l2, this.quantifier);
         }
-        return super.test(testValue);
+        return this.biPredicate.test(l1, l2);
     }
 
     public static TemporalP intersects(final Object value) { return new TemporalP(Temporal.intersects, value); }

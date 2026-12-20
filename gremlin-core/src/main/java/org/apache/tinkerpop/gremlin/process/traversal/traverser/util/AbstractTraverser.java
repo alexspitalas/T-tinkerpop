@@ -29,9 +29,13 @@ import org.apache.tinkerpop.gremlin.structure.temporal.TemporalEdge;
 import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertex;
 import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertexProperty;
 import org.apache.tinkerpop.gremlin.structure.util.Attachable;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedEdge;
 import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertex;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertexProperty;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceEdge;
 import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceFactory;
 import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertexProperty;
 
 import java.util.Objects;
 import java.util.Set;
@@ -219,6 +223,10 @@ public abstract class AbstractTraverser<T> implements Traverser<T>, Traverser.Ad
         if (obj instanceof TemporalVertexProperty) return ((TemporalVertexProperty<?>) obj).getLifetime();
         if (obj instanceof ReferenceVertex) return ((ReferenceVertex) obj).getTemporalScope();
         if (obj instanceof DetachedVertex) return ((DetachedVertex) obj).getTemporalScope();
+        if (obj instanceof ReferenceEdge) return ((ReferenceEdge) obj).getTemporalScope();
+        if (obj instanceof DetachedEdge) return ((DetachedEdge) obj).getTemporalScope();
+        if (obj instanceof ReferenceVertexProperty) return ((ReferenceVertexProperty<?>) obj).getTemporalScope();
+        if (obj instanceof DetachedVertexProperty) return ((DetachedVertexProperty<?>) obj).getTemporalScope();
         return null;
     }
 

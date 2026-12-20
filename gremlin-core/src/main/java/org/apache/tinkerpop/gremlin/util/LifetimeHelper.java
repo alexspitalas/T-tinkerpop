@@ -52,7 +52,7 @@ public final class LifetimeHelper {
             return false;
 
         final Element base = Lifetime.unwrapElement(element);
-        if (base != element && !isElementAlive(base, window))
+        if (base != element && !(element instanceof TemporalElement) && !isElementAlive(base, window))
             return false;
 
         if (base instanceof Edge) {
@@ -69,14 +69,26 @@ public final class LifetimeHelper {
         return true;
     }
 
-    private static boolean isElementAlive(final Element element, final Lifetime window) {
+    /**
+     * Returns {@code true} if the element itself (including any active temporal decorator scope,
+     * without recursively re-checking incident endpoints) is alive during {@code window}.
+     */
+    public static boolean isElementAlive(final Element element, final Lifetime window) {
         if (window == null || window.isEmpty())
             return false;
         if (element instanceof TemporalElement) {
             final Lifetime lt = ((TemporalElement) element).getLifetime();
             if (lt != null) {
-                return lt.isUnbounded() || intersects(lt, window);
+                if (!lt.isUnbounded() && !intersects(lt, window)) {
+                    return false;
+                }
             }
+            final Element base = Lifetime.unwrapElement(element);
+            if (base != element) {
+                return !Lifetime.hasLifetimeProperties(base)
+                        || intersects(Lifetime.fromProperties(base), window);
+            }
+            return true;
         }
         if (!Lifetime.hasLifetimeProperties(element)) {
             return true;

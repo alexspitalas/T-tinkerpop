@@ -23,7 +23,10 @@ import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalEdge;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedEdge;
 import org.apache.tinkerpop.gremlin.util.iterator.IteratorUtils;
 
 import java.util.Collections;
@@ -36,6 +39,7 @@ public class ReferenceEdge extends ReferenceElement<Edge> implements Edge {
 
     private ReferenceVertex inVertex;
     private ReferenceVertex outVertex;
+    private Lifetime temporalScope;
 
     private ReferenceEdge() {
 
@@ -45,6 +49,17 @@ public class ReferenceEdge extends ReferenceElement<Edge> implements Edge {
         super(edge);
         this.inVertex = new ReferenceVertex(edge.inVertex());
         this.outVertex = new ReferenceVertex(edge.outVertex());
+        if (edge instanceof TemporalEdge) {
+            this.temporalScope = ((TemporalEdge) edge).getLifetime();
+        } else if (edge instanceof ReferenceEdge) {
+            this.temporalScope = ((ReferenceEdge) edge).temporalScope;
+        } else if (edge instanceof DetachedEdge) {
+            this.temporalScope = ((DetachedEdge) edge).getTemporalScope();
+        }
+    }
+
+    public Lifetime getTemporalScope() {
+        return this.temporalScope;
     }
 
     public ReferenceEdge(final Object id, final String label, final ReferenceVertex inVertex, final ReferenceVertex outVertex) {

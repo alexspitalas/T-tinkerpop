@@ -63,6 +63,7 @@ public final class TinkerGraphCountStrategy extends AbstractTraversalStrategy<Tr
         final List<Step> steps = traversal.getSteps();
         if (steps.size() < 2 ||
                 !(steps.get(0) instanceof GraphStep) ||
+                null == ((GraphStep) steps.get(0)).getIds() ||
                 0 != ((GraphStep) steps.get(0)).getIds().length ||
                 !((GraphStep) steps.get(0)).getAllenFilterSteps().isEmpty() ||
                 !(steps.get(steps.size() - 1) instanceof CountGlobalStep))
