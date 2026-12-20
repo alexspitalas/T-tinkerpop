@@ -76,6 +76,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.Path
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.CountStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.ProductiveByStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.RepeatUnrollStrategy;
+import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalAlgebraicOptimizationStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphViewStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.verification.EdgeLabelVerificationStrategy;
@@ -381,8 +382,9 @@ public enum GryoVersion {
             add(GryoTypeReg.of(PathProcessorStrategy.class, 153));
             add(GryoTypeReg.of(PathRetractionStrategy.class, 154));
             add(GryoTypeReg.of(RepeatUnrollStrategy.class, 156));
-            add(GryoTypeReg.of(TemporalGraphViewStrategy.class, 204));
-            add(GryoTypeReg.of(TemporalGraphStepStrategy.class, 210));          // ***LAST ID***
+            add(GryoTypeReg.of(TemporalGraphViewStrategy.class, 204, new UtilSerializers.SingletonSerializer<>(TemporalGraphViewStrategy.instance())));
+            add(GryoTypeReg.of(TemporalGraphStepStrategy.class, 210, new UtilSerializers.SingletonSerializer<>(TemporalGraphStepStrategy.instance())));
+            add(GryoTypeReg.of(TemporalAlgebraicOptimizationStrategy.class, 211, new UtilSerializers.SingletonSerializer<>(TemporalAlgebraicOptimizationStrategy.instance())));          // ***LAST ID***
             add(GryoTypeReg.of(GraphFilterStrategy.class, 157));
             add(GryoTypeReg.of(LambdaRestrictionStrategy.class, 158));
             add(GryoTypeReg.of(ReadOnlyStrategy.class, 159));
@@ -639,8 +641,9 @@ public enum GryoVersion {
             add(GryoTypeReg.of(PathProcessorStrategy.class, 153));
             add(GryoTypeReg.of(PathRetractionStrategy.class, 154));
             add(GryoTypeReg.of(RepeatUnrollStrategy.class, 156));
-            add(GryoTypeReg.of(TemporalGraphViewStrategy.class, 204));
-            add(GryoTypeReg.of(TemporalGraphStepStrategy.class, 210));          // ***LAST ID***
+            add(GryoTypeReg.of(TemporalGraphViewStrategy.class, 204, new UtilSerializers.SingletonSerializer<>(TemporalGraphViewStrategy.instance())));
+            add(GryoTypeReg.of(TemporalGraphStepStrategy.class, 210, new UtilSerializers.SingletonSerializer<>(TemporalGraphStepStrategy.instance())));
+            add(GryoTypeReg.of(TemporalAlgebraicOptimizationStrategy.class, 211, new UtilSerializers.SingletonSerializer<>(TemporalAlgebraicOptimizationStrategy.instance())));          // ***LAST ID***
             add(GryoTypeReg.of(GraphFilterStrategy.class, 157));
             add(GryoTypeReg.of(LambdaRestrictionStrategy.class, 158));
             add(GryoTypeReg.of(ReadOnlyStrategy.class, 159));

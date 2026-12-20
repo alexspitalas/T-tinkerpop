@@ -310,7 +310,7 @@ public final class Lifetime implements Serializable {
     }
 
     public static Lifetime from(final List<Interval> intervals) {
-        if (intervals.isEmpty())
+        if (intervals == null || intervals.isEmpty())
             return EMPTY;
         final Lifetime lt = new Lifetime(intervals);
         return lt.isEmpty() ? EMPTY : (lt.isUnbounded() ? UNBOUNDED : lt);
@@ -339,7 +339,8 @@ public final class Lifetime implements Serializable {
     }
 
     public static Lifetime fromPropertiesRaw(final Element element) {
-        final Property<Object> tempIntervalsProp = propertyOrEmpty(element, TEMPORAL_INTERVALS);
+        final Element base = unwrapElement(element);
+        final Property<Object> tempIntervalsProp = propertyOrEmpty(base, TEMPORAL_INTERVALS);
         if (tempIntervalsProp.isPresent()) {
             final Object value = tempIntervalsProp.value();
             if (!(value instanceof String)) {
@@ -347,8 +348,8 @@ public final class Lifetime implements Serializable {
             }
             return fromTemporalIntervalsString((String) value);
         }
-        final Property<Object> startTimeProperty = propertyOrEmpty(element, START_TIME);
-        final Property<Object> endTimeProperty = propertyOrEmpty(element, END_TIME);
+        final Property<Object> startTimeProperty = propertyOrEmpty(base, START_TIME);
+        final Property<Object> endTimeProperty = propertyOrEmpty(base, END_TIME);
         return from(startTimeProperty.orElse(null), endTimeProperty.orElse(null));
     }
 
@@ -433,11 +434,12 @@ public final class Lifetime implements Serializable {
     }
 
     public static boolean hasLifetimeProperties(final Element element) {
-        final Property<Object> startProp = propertyOrEmpty(element, START_TIME);
+        final Element base = unwrapElement(element);
+        final Property<Object> startProp = propertyOrEmpty(base, START_TIME);
         if (startProp.isPresent() || startProp.orElse(null) != null) return true;
-        final Property<Object> endProp = propertyOrEmpty(element, END_TIME);
+        final Property<Object> endProp = propertyOrEmpty(base, END_TIME);
         if (endProp.isPresent() || endProp.orElse(null) != null) return true;
-        final Property<Object> ivProp = propertyOrEmpty(element, TEMPORAL_INTERVALS);
+        final Property<Object> ivProp = propertyOrEmpty(base, TEMPORAL_INTERVALS);
         return ivProp.isPresent() || ivProp.orElse(null) != null;
     }
 
@@ -526,7 +528,7 @@ public final class Lifetime implements Serializable {
             propertyOrEmpty(element, END_TIME).remove();
             propertyOrEmpty(element, TEMPORAL_INTERVALS).remove();
             if (element instanceof TemporalElement) {
-                ((TemporalElement) element).setLifetime(this);
+                ((TemporalElement) element).setLifetime(null);
             }
             return;
         }
@@ -599,7 +601,14 @@ public final class Lifetime implements Serializable {
                     temp[idx + 1] = dropStart;
                     count++;
                 }
-                if (curEnd > dropEnd) {
+                if (dropStart == dropEnd) {
+                    if (curStart < curEnd && dropEnd + 1L < curEnd) {
+                        final int idx = count << 1;
+                        temp[idx] = dropEnd + 1L;
+                        temp[idx + 1] = curEnd;
+                        count++;
+                    }
+                } else if (curEnd > dropEnd) {
                     final int idx = count << 1;
                     temp[idx] = dropEnd;
                     temp[idx + 1] = curEnd;
@@ -665,6 +674,17 @@ public final class Lifetime implements Serializable {
         return lt.isEmpty() ? EMPTY : (lt.isUnbounded() ? UNBOUNDED : lt);
     }
 
+    public Lifetime union(final Lifetime other) {
+        if (other == null || other.isEmpty()) return this;
+        if (this.isEmpty()) return other;
+        if (this.isUnbounded() || other.isUnbounded()) return UNBOUNDED;
+        final long[] combined = new long[this.rawIntervals.length + other.rawIntervals.length];
+        System.arraycopy(this.rawIntervals, 0, combined, 0, this.rawIntervals.length);
+        System.arraycopy(other.rawIntervals, 0, combined, this.rawIntervals.length, other.rawIntervals.length);
+        final Lifetime lt = new Lifetime(combined, false);
+        return lt.isEmpty() ? EMPTY : (lt.isUnbounded() ? UNBOUNDED : lt);
+    }
+
     public boolean contains(final Date instant) {
         if (instant == null || rawIntervals.length == 0) return false;
         return contains(instant.getTime());
@@ -672,6 +692,7 @@ public final class Lifetime implements Serializable {
 
     public boolean contains(final long instantMillis) {
         if (rawIntervals.length == 0) return false;
+        if (isUnbounded()) return true;
         final long start = rawIntervals[0];
         final long end = rawIntervals[rawIntervals.length - 1];
         if (instantMillis < start || instantMillis > end) return false;

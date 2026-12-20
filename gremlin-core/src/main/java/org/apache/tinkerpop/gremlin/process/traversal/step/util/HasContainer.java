@@ -20,11 +20,18 @@ package org.apache.tinkerpop.gremlin.process.traversal.step.util;
 
 import org.apache.tinkerpop.gremlin.process.traversal.P;
 import org.apache.tinkerpop.gremlin.process.traversal.TemporalP;
+import org.apache.tinkerpop.gremlin.process.traversal.util.AndP;
+import org.apache.tinkerpop.gremlin.process.traversal.util.ConnectiveP;
+import org.apache.tinkerpop.gremlin.process.traversal.util.OrP;
 import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.util.CloseableIterator;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedElement;
+import org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceElement;
 
 import java.io.Serializable;
 import java.util.Collection;
@@ -43,11 +50,15 @@ public class HasContainer implements Serializable, Cloneable, Predicate<Element>
     private P predicate;
 
     private final boolean testingIdString;
+    private boolean testingTemporalIntervals;
+    private boolean testingMixedTemporalIntervals;
 
     public HasContainer(final String key, final P<?> predicate) {
         this.key = key;
         this.predicate = predicate;
         this.testingIdString = isStringTestable();
+        this.testingTemporalIntervals = isTemporalIntervalsTestable();
+        this.testingMixedTemporalIntervals = !this.testingTemporalIntervals && isMixedTemporalIntervalsTestable();
     }
 
     public final boolean test(final Element element) {
@@ -63,8 +74,10 @@ public class HasContainer implements Serializable, Cloneable, Predicate<Element>
             // Lifetime.getLifetimeFromProperties(element): static (untimed) elements have Lifetime.UNBOUNDED
             // ([-infinity, +infinity)) and are treated as alive forever, while elements with temporalIntervals
             // or startTime/endTime are evaluated against their configured intervals.
-            if (this.predicate instanceof TemporalP && Lifetime.TEMPORAL_INTERVALS.equals(this.key))
+            if (this.testingTemporalIntervals)
                 return this.predicate.test(element);
+            if (this.testingMixedTemporalIntervals)
+                return testMixedTemporalIntervals(element, this.predicate);
         }
 
         final Iterator<? extends Property> itty = element.properties(this.key);
@@ -104,7 +117,51 @@ public class HasContainer implements Serializable, Cloneable, Predicate<Element>
     }
 
     protected boolean testValue(final Property property) {
+        if (this.predicate instanceof TemporalP) {
+            return ((TemporalP) this.predicate).test(property.value(), safeGraphOf(property.element()));
+        }
+        if (this.predicate instanceof ConnectiveP && hasAnyTemporalPredicate(this.predicate)) {
+            return testPredicateWithGraph(property.value(), this.predicate, safeGraphOf(property.element()));
+        }
         return this.predicate.test(property.value());
+    }
+
+    private static Graph safeGraphOf(final Element element) {
+        if (element != null && !(element instanceof ReferenceElement) && !(element instanceof DetachedElement)) {
+            try {
+                final Graph g = element.graph();
+                return (g != null && !(g instanceof EmptyGraph)) ? g : null;
+            } catch (final RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static boolean testPredicateWithGraph(final Object value, final P<?> p, final Graph graph) {
+        if (p instanceof TemporalP) {
+            return ((TemporalP) p).test(value, graph);
+        }
+        if (p instanceof AndP) {
+            final List<? extends P<?>> children = ((AndP<?>) p).getPredicates();
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (!testPredicateWithGraph(value, children.get(i), graph)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (p instanceof OrP) {
+            final List<? extends P<?>> children = ((OrP<?>) p).getPredicates();
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (testPredicateWithGraph(value, children.get(i), graph)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return ((P) p).test(value);
     }
 
     protected boolean testKey(final Property property) {
@@ -136,6 +193,8 @@ public class HasContainer implements Serializable, Cloneable, Predicate<Element>
 
     public final void setKey(final String key) {
         this.key = key;
+        this.testingTemporalIntervals = isTemporalIntervalsTestable();
+        this.testingMixedTemporalIntervals = !this.testingTemporalIntervals && isMixedTemporalIntervalsTestable();
     }
 
     public final P<?> getPredicate() {
@@ -151,6 +210,84 @@ public class HasContainer implements Serializable, Cloneable, Predicate<Element>
     }
 
     ////////////
+
+    private boolean isTemporalIntervalsTestable() {
+        return Lifetime.TEMPORAL_INTERVALS.equals(this.key) && isAllTemporalPredicate(this.predicate);
+    }
+
+    private boolean isMixedTemporalIntervalsTestable() {
+        return Lifetime.TEMPORAL_INTERVALS.equals(this.key) && hasAnyTemporalPredicate(this.predicate);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private boolean testMixedTemporalIntervals(final Element element, final P<?> p) {
+        if (p instanceof TemporalP) {
+            return ((P) p).test(element);
+        }
+        if (p instanceof AndP) {
+            final List<? extends P<?>> children = ((AndP<?>) p).getPredicates();
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (!testMixedTemporalIntervals(element, children.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (p instanceof OrP) {
+            final List<? extends P<?>> children = ((OrP<?>) p).getPredicates();
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (testMixedTemporalIntervals(element, children.get(i))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        final Iterator<? extends Property> itty = element.properties(this.key);
+        try {
+            while (itty.hasNext()) {
+                if (testPredicateWithGraph(itty.next().value(), p, safeGraphOf(element))) {
+                    return true;
+                }
+            }
+        } finally {
+            CloseableIterator.closeIterator(itty);
+        }
+        return false;
+    }
+
+    private static boolean hasAnyTemporalPredicate(final P<?> predicate) {
+        if (predicate instanceof TemporalP) {
+            return true;
+        }
+        if (predicate instanceof ConnectiveP) {
+            final List<? extends P<?>> children = ((ConnectiveP<?>) predicate).getPredicates();
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (hasAnyTemporalPredicate(children.get(i))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllTemporalPredicate(final P<?> predicate) {
+        if (predicate instanceof TemporalP) {
+            return true;
+        }
+        if (predicate instanceof ConnectiveP) {
+            final List<? extends P<?>> children = ((ConnectiveP<?>) predicate).getPredicates();
+            if (children.isEmpty()) {
+                return false;
+            }
+            for (int i = 0, size = children.size(); i < size; i++) {
+                if (!isAllTemporalPredicate(children.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
 
     /**
      * Determines if the value of the predicate is testable via {@code toString()} representation of an element which

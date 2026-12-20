@@ -388,6 +388,16 @@ func RepeatUnrollStrategy() TraversalStrategy {
 	return &traversalStrategy{name: optimizationNamespace + "RepeatUnrollStrategy"}
 }
 
+// TemporalGraphViewStrategy configures GraphComputer temporal filters and step windows for OLAP AtTime and Window traversals.
+func TemporalGraphViewStrategy() TraversalStrategy {
+	return &traversalStrategy{name: optimizationNamespace + "TemporalGraphViewStrategy"}
+}
+
+// TemporalGraphStepStrategy folds Allen temporal filter steps into GraphStep and VertexStep for index pushdown and early filtering.
+func TemporalGraphStepStrategy() TraversalStrategy {
+	return &traversalStrategy{name: optimizationNamespace + "TemporalGraphStepStrategy"}
+}
+
 // RemoteStrategy reconstructs a Traversal by appending a RemoteStep to its end. That step will submit the Traversal to
 // a RemoteConnection instance which will typically send it to a remote server for execution and return results.
 func RemoteStrategy(connection DriverRemoteConnection) TraversalStrategy {

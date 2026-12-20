@@ -852,8 +852,8 @@ func (g *GraphTraversal) Where(args ...interface{}) *GraphTraversal {
 
 // With adds the with step to the GraphTraversal.
 func (g *GraphTraversal) With(args ...interface{}) *GraphTraversal {
-	// Force int32 serialization for valid number values for server compatibility
-	g.Bytecode.AddStep("with", int32Args(args)...)
+	// Force int32 serialization for valid untyped int values while preserving explicit int64 and temporal int64 options
+	g.Bytecode.AddStep("with", withStepArgs(args)...)
 	return g
 }
 
@@ -861,6 +861,40 @@ func (g *GraphTraversal) With(args ...interface{}) *GraphTraversal {
 func (g *GraphTraversal) Write(args ...interface{}) *GraphTraversal {
 	g.Bytecode.AddStep("write", args...)
 	return g
+}
+
+func isTemporalLongWithKey(key interface{}) bool {
+	s, ok := key.(string)
+	if !ok {
+		return false
+	}
+	return s == TemporalPageRank.BucketMillis || s == TemporalShortestPath.InitialTime ||
+		s == "bucketMillis" || s == "initialTime"
+}
+
+func withStepArgs(args []interface{}) []interface{} {
+	copied := make([]interface{}, len(args))
+	copy(copied, args)
+	if len(copied) >= 2 && isTemporalLongWithKey(copied[0]) {
+		switch val := copied[1].(type) {
+		case int:
+			copied[1] = int64(val)
+		case int32:
+			copied[1] = int64(val)
+		case uint:
+			if val <= math.MaxInt64 {
+				copied[1] = int64(val)
+			}
+		case uint32:
+			copied[1] = int64(val)
+		case uint64:
+			if val <= math.MaxInt64 {
+				copied[1] = int64(val)
+			}
+		}
+		return copied
+	}
+	return int32Args(copied)
 }
 
 func int32Args(args []interface{}) []interface{} {
@@ -879,10 +913,6 @@ func int32Args(args []interface{}) []interface{} {
 				args[i] = int32(val)
 			}
 		case int:
-			if val <= math.MaxInt32 && val >= math.MinInt32 {
-				args[i] = int32(val)
-			}
-		case int64:
 			if val <= math.MaxInt32 && val >= math.MinInt32 {
 				args[i] = int32(val)
 			}

@@ -26,6 +26,8 @@ import org.apache.tinkerpop.gremlin.process.traversal.P;
 import org.apache.tinkerpop.gremlin.process.traversal.Pick;
 import org.apache.tinkerpop.gremlin.process.traversal.SackFunctions;
 import org.apache.tinkerpop.gremlin.process.traversal.Script;
+import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
+import org.apache.tinkerpop.gremlin.process.traversal.TemporalP;
 import org.apache.tinkerpop.gremlin.process.traversal.Text;
 import org.apache.tinkerpop.gremlin.process.traversal.TextP;
 import org.apache.tinkerpop.gremlin.process.traversal.Translator;
@@ -39,6 +41,9 @@ import org.apache.tinkerpop.gremlin.process.traversal.util.OrP;
 import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
 import org.apache.tinkerpop.gremlin.util.NumberHelper;
 import org.apache.tinkerpop.gremlin.util.function.Lambda;
@@ -130,6 +135,45 @@ public final class PythonTranslator implements Translator.ScriptTranslator {
 
         public DefaultTypeTranslator(final boolean withParameters) {
             super(withParameters);
+        }
+
+        @Override
+        protected Script convertToScript(final Object object) {
+            if (!withParameters) {
+                if (object instanceof Lifetime) {
+                    final Lifetime lt = (Lifetime) object;
+                    if (lt.isEmpty()) return script.append("Lifetime.empty()");
+                    if (lt.isUnbounded()) return script.append("Lifetime.UNBOUNDED");
+                    return script.append("Lifetime.from_temporal_intervals('").append(lt.toTemporalIntervalsString()).append("')");
+                } else if (object instanceof Lifetime.Interval) {
+                    final Lifetime.Interval iv = (Lifetime.Interval) object;
+                    return script.append("Interval(" + iv.getStartMillis() + "," + iv.getEndMillis() + ")");
+                } else if (object instanceof GeneralizedRelation) {
+                    return appendGeneralizedRelation((GeneralizedRelation) object);
+                } else if (object instanceof GeneralizedIntervalRelation) {
+                    final GeneralizedIntervalRelation gir = (GeneralizedIntervalRelation) object;
+                    if (gir.isEmpty()) {
+                        return script.append("GeneralizedIntervalRelation.empty(" + gir.getP() + "," + gir.getQ() + ")");
+                    }
+                    script.append("GeneralizedIntervalRelation(");
+                    appendGeneralizedRelation(gir.getLower());
+                    script.append(",");
+                    appendGeneralizedRelation(gir.getUpper());
+                    return script.append(")");
+                }
+            }
+            return super.convertToScript(object);
+        }
+
+        private Script appendGeneralizedRelation(final GeneralizedRelation rel) {
+            final StringBuilder sb = new StringBuilder("GeneralizedRelation(")
+                    .append(rel.getP()).append(",").append(rel.getQ()).append(",[");
+            for (int i = 1; i <= rel.getP(); i++) {
+                if (i > 1) sb.append(",");
+                sb.append(rel.getZone(i));
+            }
+            sb.append("])");
+            return script.append(sb.toString());
         }
 
         @Override
@@ -256,6 +300,9 @@ public final class PythonTranslator implements Translator.ScriptTranslator {
 
         @Override
         protected Script produceScript(final Enum<?> o) {
+            if (o instanceof Temporal.Quantifier) {
+                return script.append("TemporalQuantifier." + o.name());
+            }
             return script.append(o.getDeclaringClass().getSimpleName() + "." + resolveSymbol(o.toString()));
         }
 
@@ -350,6 +397,25 @@ public final class PythonTranslator implements Translator.ScriptTranslator {
                     script.append("TextP.").append(p.getPredicateName()).append("(");
                 }
                 convertToScript(p.getValue());
+            } else if (p instanceof TemporalP) {
+                final TemporalP tp = (TemporalP) p;
+                script.append("TemporalP.").append(tp.getPredicateName()).append("(");
+                convertToScript(tp.getValue());
+                if (tp.getGeneralizedRelation() != null) {
+                    script.append(",");
+                    convertToScript(tp.getGeneralizedRelation());
+                } else if (tp.getGeneralizedIntervalRelation() != null) {
+                    script.append(",");
+                    convertToScript(tp.getGeneralizedIntervalRelation());
+                }
+                script.append(")");
+                if (tp.getQuantifier() == Temporal.Quantifier.ANY) {
+                    script.append(".any()");
+                }
+                if (tp.isNegated()) {
+                    script.append(".negate()");
+                }
+                return script;
             } else if (p instanceof ConnectiveP) {
                 // ConnectiveP gets some special handling because it's reduced to and(P, P, P) and we want it
                 // generated the way it was written which was P.and(P).and(P)

@@ -3260,7 +3260,7 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
     }
 
 
-    public default GraphTraversal<S, E> lifetimeProperty(final String propertyKey, final String propertyValue, final Object startTime, final Object endTime)
+    public default GraphTraversal<S, E> lifetimeProperty(final String propertyKey, final Object propertyValue, final Object startTime, final Object endTime)
     {
         this.asAdmin().getBytecode().addStep(Symbols.lifetimeProperty, propertyKey, propertyValue, startTime, endTime);
         return this.asAdmin().addStep(new LifetimeStep<>(this.asAdmin(), startTime, endTime, propertyKey, propertyValue));
@@ -3414,6 +3414,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.precedes, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalBefore(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalBefore, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.precedes, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal interval is AFTER the reference element's interval.
      *
@@ -3437,6 +3443,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
         this.asAdmin().getBytecode().addStep(Symbols.temporalAfter, referenceInterval);
         return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
                 (Traversal.Admin) this.asAdmin(), Temporal.succeeds, referenceInterval));
+    }
+
+    public default GraphTraversal<S, E> temporalAfter(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalAfter, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.succeeds, referenceTarget));
     }
 
     /**
@@ -3464,6 +3476,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.meets, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalMeets(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalMeets, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.meets, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal interval is MET BY the reference element's interval.
      *
@@ -3487,6 +3505,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
         this.asAdmin().getBytecode().addStep(Symbols.temporalMetBy, referenceInterval);
         return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
                 (Traversal.Admin) this.asAdmin(), Temporal.metBy, referenceInterval));
+    }
+
+    public default GraphTraversal<S, E> temporalMetBy(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalMetBy, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.metBy, referenceTarget));
     }
 
     /**
@@ -3514,6 +3538,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.overlaps, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalOverlaps(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalOverlaps, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.overlaps, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal interval is OVERLAPPED BY the reference element's interval.
      *
@@ -3537,6 +3567,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
         this.asAdmin().getBytecode().addStep(Symbols.temporalOverlappedBy, referenceInterval);
         return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
                 (Traversal.Admin) this.asAdmin(), Temporal.overlappedBy, referenceInterval));
+    }
+
+    public default GraphTraversal<S, E> temporalOverlappedBy(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalOverlappedBy, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.overlappedBy, referenceTarget));
     }
 
     /**
@@ -3564,6 +3600,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.starts, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalStarts(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalStarts, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.starts, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal interval is STARTED BY the reference element's interval.
      *
@@ -3587,6 +3629,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
         this.asAdmin().getBytecode().addStep(Symbols.temporalStartedBy, referenceInterval);
         return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
                 (Traversal.Admin) this.asAdmin(), Temporal.startedBy, referenceInterval));
+    }
+
+    public default GraphTraversal<S, E> temporalStartedBy(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalStartedBy, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.startedBy, referenceTarget));
     }
 
     /**
@@ -3614,6 +3662,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.finishes, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalFinishes(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalFinishes, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.finishes, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal interval is FINISHED BY the reference element's interval.
      *
@@ -3637,6 +3691,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
         this.asAdmin().getBytecode().addStep(Symbols.temporalFinishedBy, referenceInterval);
         return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
                 (Traversal.Admin) this.asAdmin(), Temporal.finishedBy, referenceInterval));
+    }
+
+    public default GraphTraversal<S, E> temporalFinishedBy(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalFinishedBy, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.finishedBy, referenceTarget));
     }
 
     /**
@@ -3664,6 +3724,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.during, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalDuring(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalDuring, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.during, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal interval CONTAINS the reference element's interval.
      *
@@ -3687,6 +3753,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
         this.asAdmin().getBytecode().addStep(Symbols.temporalContains, referenceInterval);
         return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
                 (Traversal.Admin) this.asAdmin(), Temporal.contains, referenceInterval));
+    }
+
+    public default GraphTraversal<S, E> temporalContains(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalContains, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.contains, referenceTarget));
     }
 
     /**
@@ -3714,6 +3786,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.eq, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalEquals(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalEquals, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.eq, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal interval INTERSECTS the reference element's interval.
      *
@@ -3739,6 +3817,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
                 (Traversal.Admin) this.asAdmin(), Temporal.intersects, referenceInterval));
     }
 
+    public default GraphTraversal<S, E> temporalIntersects(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalIntersects, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.intersects, referenceTarget));
+    }
+
     /**
      * Filters elements where the element's temporal lifetime is DISJOINT from (never overlaps) the reference target.
      */
@@ -3758,6 +3842,12 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
         this.asAdmin().getBytecode().addStep(Symbols.temporalDisjoint, referenceInterval);
         return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
                 (Traversal.Admin) this.asAdmin(), Temporal.disjoint, referenceInterval));
+    }
+
+    public default GraphTraversal<S, E> temporalDisjoint(final Object referenceTarget) {
+        this.asAdmin().getBytecode().addStep(Symbols.temporalDisjoint, referenceTarget);
+        return (GraphTraversal<S, E>) this.asAdmin().addStep(new AllenFilterStep(
+                (Traversal.Admin) this.asAdmin(), Temporal.disjoint, referenceTarget));
     }
 
     
@@ -4121,24 +4211,32 @@ public interface GraphTraversal<S, E> extends Traversal<S, E> {
      * @return the traversal with the appended {@link ShortestPathVertexProgramStep}
      * @see <a href="http://tinkerpop.apache.org/docs/${project.version}/reference/#shortestpath-step" target="_blank">Reference Documentation - ShortestPath Step</a>
      */
-            public default GraphTraversal<S, Map<Vertex, Long>> tbfs(final Date initialTime, final TemporalPathTarget target, final Direction direction, final String... edgeLabels) {
+    public default GraphTraversal<S, Map<Vertex, Long>> tbfs(final Date initialTime, final TemporalPathTarget target, final Direction direction, final String... edgeLabels) {
+        if (null == initialTime) throw new IllegalArgumentException("Initial time cannot be null");
         return this.tbfs(initialTime.getTime(), target, direction, edgeLabels);
     }
 
-    
-
     public default GraphTraversal<S, Map<Vertex, Long>> tbfs(final TemporalPathTarget target, final long initialTime) {
-        return this.tbfs(initialTime, target, Direction.OUT);
+        final Direction defaultDirection = (target == TemporalPathTarget.LATEST_DEPARTURE || target == TemporalPathTarget.LATEST_ARRIVAL)
+                ? Direction.IN
+                : Direction.OUT;
+        return this.tbfs(initialTime, target, defaultDirection);
     }
 
     public default GraphTraversal<S, Map<Vertex, Long>> tbfs(final TemporalPathTarget target, final Date initialTime) {
-        return this.tbfs(initialTime.getTime(), target, Direction.OUT);
+        if (null == initialTime) throw new IllegalArgumentException("Initial time cannot be null");
+        return this.tbfs(target, initialTime.getTime());
     }
 
     
-public default GraphTraversal<S, Map<Vertex, Long>> tbfs(final long initialTime, final TemporalPathTarget target, final Direction direction, final String... edgeLabels) {
-        this.asAdmin().getBytecode().addStep(Symbols.tbfs, initialTime, target, direction, edgeLabels);
-        return this.asAdmin().addStep(new TemporalBfsStep(this.asAdmin(), initialTime, target, direction, edgeLabels));
+    public default GraphTraversal<S, Map<Vertex, Long>> tbfs(final long initialTime, final TemporalPathTarget target, final Direction direction, final String... edgeLabels) {
+        if (null == target)
+            throw new IllegalArgumentException("TemporalPathTarget cannot be null");
+        if (null == direction)
+            throw new IllegalArgumentException("Direction cannot be null");
+        final String[] labels = edgeLabels == null ? new String[0] : edgeLabels;
+        this.asAdmin().getBytecode().addStep(Symbols.tbfs, initialTime, target, direction, labels);
+        return this.asAdmin().addStep(new TemporalBfsStep(this.asAdmin(), initialTime, target, direction, labels));
     }
 
     public default GraphTraversal<S, Path> temporalShortestPath() {
@@ -4160,6 +4258,7 @@ public default GraphTraversal<S, Map<Vertex, Long>> tbfs(final long initialTime,
     }
 
     public default GraphTraversal<S, Path> temporalShortestPath(final TemporalPathTarget target, final Date initialTime) {
+        if (null == initialTime) throw new IllegalArgumentException("Initial time cannot be null");
         return this.temporalShortestPath(target, initialTime.getTime());
     }
 

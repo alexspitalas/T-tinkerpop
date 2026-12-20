@@ -18,6 +18,7 @@
  */
 package org.apache.tinkerpop.gremlin.language.grammar;
 
+import org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget;
 import org.apache.tinkerpop.gremlin.process.traversal.DT;
 import org.apache.tinkerpop.gremlin.process.traversal.Merge;
 import org.apache.tinkerpop.gremlin.process.traversal.Operator;
@@ -25,11 +26,14 @@ import org.apache.tinkerpop.gremlin.process.traversal.Order;
 import org.apache.tinkerpop.gremlin.process.traversal.Pop;
 import org.apache.tinkerpop.gremlin.process.traversal.SackFunctions;
 import org.apache.tinkerpop.gremlin.process.traversal.Scope;
+import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep;
 import org.apache.tinkerpop.gremlin.structure.Column;
 import org.apache.tinkerpop.gremlin.structure.Direction;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.util.iterator.IteratorUtils;
 
 import java.lang.reflect.Array;
@@ -152,6 +156,41 @@ public class ArgumentVisitor extends DefaultGremlinBaseVisitor<Object> {
      */
     public DT parseDT(final GremlinParser.TraversalDTArgumentContext ctx) {
         return (DT) visitTraversalDTArgument(ctx);
+    }
+
+    /**
+     * Wrapper for visit function for {@link Lifetime.DropMode} types.
+     */
+    public Lifetime.DropMode parseDropMode(final GremlinParser.TraversalDropModeArgumentContext ctx) {
+        return (Lifetime.DropMode) visitTraversalDropModeArgument(ctx);
+    }
+
+    /**
+     * Wrapper for visit function for {@link LifetimeStep.LifetimeMode} types.
+     */
+    public LifetimeStep.LifetimeMode parseLifetimeMode(final GremlinParser.TraversalLifetimeModeArgumentContext ctx) {
+        return (LifetimeStep.LifetimeMode) visitTraversalLifetimeModeArgument(ctx);
+    }
+
+    /**
+     * Wrapper for visit function for {@link TemporalPathTarget} types.
+     */
+    public TemporalPathTarget parseTemporalPathTarget(final GremlinParser.TraversalTemporalPathTargetArgumentContext ctx) {
+        return (TemporalPathTarget) visitTraversalTemporalPathTargetArgument(ctx);
+    }
+
+    /**
+     * Wrapper for visit function for {@link Temporal} types.
+     */
+    public Temporal parseTemporal(final GremlinParser.TraversalTemporalArgumentContext ctx) {
+        return (Temporal) visitTraversalTemporalArgument(ctx);
+    }
+
+    /**
+     * Wrapper for visit function for {@link Temporal.Quantifier} types.
+     */
+    public Temporal.Quantifier parseTemporalQuantifier(final GremlinParser.TraversalTemporalQuantifierArgumentContext ctx) {
+        return (Temporal.Quantifier) visitTraversalTemporalQuantifierArgument(ctx);
     }
 
     /**
@@ -369,6 +408,51 @@ public class ArgumentVisitor extends DefaultGremlinBaseVisitor<Object> {
     public Object visitTraversalDTArgument(final GremlinParser.TraversalDTArgumentContext ctx) {
         if (ctx.traversalDT() != null) {
             return TraversalEnumParser.parseTraversalEnumFromContext(DT.class, ctx.traversalDT());
+        } else {
+            return visitVariable(ctx.variable());
+        }
+    }
+
+    @Override
+    public Object visitTraversalDropModeArgument(final GremlinParser.TraversalDropModeArgumentContext ctx) {
+        if (ctx.traversalDropMode() != null) {
+            return TraversalEnumParser.parseTraversalEnumFromContext(Lifetime.DropMode.class, ctx.traversalDropMode());
+        } else {
+            return visitVariable(ctx.variable());
+        }
+    }
+
+    @Override
+    public Object visitTraversalLifetimeModeArgument(final GremlinParser.TraversalLifetimeModeArgumentContext ctx) {
+        if (ctx.traversalLifetimeMode() != null) {
+            return TraversalEnumParser.parseTraversalEnumFromContext(LifetimeStep.LifetimeMode.class, ctx.traversalLifetimeMode());
+        } else {
+            return visitVariable(ctx.variable());
+        }
+    }
+
+    @Override
+    public Object visitTraversalTemporalPathTargetArgument(final GremlinParser.TraversalTemporalPathTargetArgumentContext ctx) {
+        if (ctx.traversalTemporalPathTarget() != null) {
+            return TraversalEnumParser.parseTraversalEnumFromContext(TemporalPathTarget.class, ctx.traversalTemporalPathTarget());
+        } else {
+            return visitVariable(ctx.variable());
+        }
+    }
+
+    @Override
+    public Object visitTraversalTemporalArgument(final GremlinParser.TraversalTemporalArgumentContext ctx) {
+        if (ctx.traversalTemporal() != null) {
+            return TraversalEnumParser.parseTraversalEnumFromContext(Temporal.class, ctx.traversalTemporal());
+        } else {
+            return visitVariable(ctx.variable());
+        }
+    }
+
+    @Override
+    public Object visitTraversalTemporalQuantifierArgument(final GremlinParser.TraversalTemporalQuantifierArgumentContext ctx) {
+        if (ctx.traversalTemporalQuantifier() != null) {
+            return TraversalEnumParser.parseTraversalEnumFromContext(Temporal.Quantifier.class, ctx.traversalTemporalQuantifier());
         } else {
             return visitVariable(ctx.variable());
         }

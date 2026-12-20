@@ -27,7 +27,10 @@ import org.apache.tinkerpop.gremlin.process.traversal.P;
 import org.apache.tinkerpop.gremlin.process.traversal.Pick;
 import org.apache.tinkerpop.gremlin.process.traversal.SackFunctions;
 import org.apache.tinkerpop.gremlin.process.traversal.Scope;
+import org.apache.tinkerpop.gremlin.process.computer.search.path.TemporalPathTarget;
 import org.apache.tinkerpop.gremlin.process.traversal.Script;
+import org.apache.tinkerpop.gremlin.process.traversal.Temporal;
+import org.apache.tinkerpop.gremlin.process.traversal.TemporalP;
 import org.apache.tinkerpop.gremlin.process.traversal.Text;
 import org.apache.tinkerpop.gremlin.process.traversal.TextP;
 import org.apache.tinkerpop.gremlin.process.traversal.Translator;
@@ -36,6 +39,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.TraversalSource;
 import org.apache.tinkerpop.gremlin.process.traversal.TraversalStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversal;
 import org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.GraphTraversalSource;
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.LifetimeStep;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.TraversalStrategyProxy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.decoration.PartitionStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.util.ConnectiveP;
@@ -45,6 +49,9 @@ import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.T;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
 import org.apache.tinkerpop.gremlin.util.NumberHelper;
 import org.apache.tinkerpop.gremlin.util.function.Lambda;
@@ -136,6 +143,55 @@ public final class DotNetTranslator implements Translator.ScriptTranslator {
 
         public DefaultTypeTranslator(final boolean withParameters) {
             super(withParameters);
+        }
+
+        @Override
+        protected Script convertToScript(final Object object) {
+            if (!withParameters) {
+                if (object instanceof Lifetime) {
+                    final Lifetime lt = (Lifetime) object;
+                    if (lt.isEmpty()) return script.append("Lifetime.Empty");
+                    if (lt.isUnbounded()) return script.append("Lifetime.Unbounded");
+                    return script.append("Lifetime.FromTemporalIntervals(\"").append(lt.toTemporalIntervalsString()).append("\")");
+                } else if (object instanceof Lifetime.Interval) {
+                    final Lifetime.Interval iv = (Lifetime.Interval) object;
+                    return script.append("new Interval(" + iv.getStartMillis() + ", " + iv.getEndMillis() + ")");
+                } else if (object instanceof GeneralizedRelation) {
+                    return appendGeneralizedRelation((GeneralizedRelation) object);
+                } else if (object instanceof GeneralizedIntervalRelation) {
+                    final GeneralizedIntervalRelation gir = (GeneralizedIntervalRelation) object;
+                    if (gir.isEmpty()) {
+                        return script.append("GeneralizedIntervalRelation.Empty(" + gir.getP() + ", " + gir.getQ() + ")");
+                    }
+                    script.append("new GeneralizedIntervalRelation(");
+                    appendGeneralizedRelation(gir.getLower());
+                    script.append(", ");
+                    appendGeneralizedRelation(gir.getUpper());
+                    return script.append(")");
+                }
+            }
+            return super.convertToScript(object);
+        }
+
+        private Script appendGeneralizedRelation(final GeneralizedRelation rel) {
+            final StringBuilder sb = new StringBuilder("new GeneralizedRelation(")
+                    .append(rel.getP()).append(", ").append(rel.getQ());
+            for (int i = 1; i <= rel.getP(); i++) {
+                sb.append(", ").append(rel.getZone(i));
+            }
+            sb.append(")");
+            return script.append(sb.toString());
+        }
+
+        private static String screamingSnakeToPascal(final String s) {
+            final StringBuilder sb = new StringBuilder();
+            for (final String part : s.split("_")) {
+                if (!part.isEmpty()) {
+                    sb.append(Character.toUpperCase(part.charAt(0)))
+                      .append(part.substring(1).toLowerCase());
+                }
+            }
+            return sb.toString();
         }
 
         @Override
@@ -261,6 +317,12 @@ public final class DotNetTranslator implements Translator.ScriptTranslator {
 
         @Override
         protected Script produceScript(final Enum<?> o) {
+            if (o instanceof Temporal.Quantifier) {
+                return script.append("TemporalQuantifier." + screamingSnakeToPascal(o.name()));
+            }
+            if (o instanceof LifetimeStep.LifetimeMode || o instanceof Lifetime.DropMode || o instanceof TemporalPathTarget) {
+                return script.append(o.getDeclaringClass().getSimpleName() + "." + screamingSnakeToPascal(o.name()));
+            }
             final String e = o instanceof Direction ?
                     o.name().substring(0,1).toUpperCase() + o.name().substring(1).toLowerCase() :
                     o.name().substring(0,1).toUpperCase() + o.name().substring(1);
@@ -503,6 +565,25 @@ public final class DotNetTranslator implements Translator.ScriptTranslator {
             if (p instanceof TextP) {
                 script.append("TextP.").append(SymbolHelper.toCSharp(p.getPredicateName())).append("(");
                 convertToScript(p.getValue());
+            } else if (p instanceof TemporalP) {
+                final TemporalP tp = (TemporalP) p;
+                script.append("TemporalP.").append(SymbolHelper.toCSharp(tp.getPredicateName())).append("(");
+                convertToScript(tp.getValue());
+                if (tp.getGeneralizedRelation() != null) {
+                    script.append(", ");
+                    convertToScript(tp.getGeneralizedRelation());
+                } else if (tp.getGeneralizedIntervalRelation() != null) {
+                    script.append(", ");
+                    convertToScript(tp.getGeneralizedIntervalRelation());
+                }
+                script.append(")");
+                if (tp.getQuantifier() == Temporal.Quantifier.ANY) {
+                    script.append(".Any()");
+                }
+                if (tp.isNegated()) {
+                    script.append(".Negate()");
+                }
+                return script;
             } else if (p instanceof ConnectiveP) {
                 // ConnectiveP gets some special handling because it's reduced to and(P, P, P) and we want it
                 // generated the way it was written which was P.and(P).and(P)

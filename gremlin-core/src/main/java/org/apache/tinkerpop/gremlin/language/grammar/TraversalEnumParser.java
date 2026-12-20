@@ -37,9 +37,14 @@ public class TraversalEnumParser {
         final String text = context.getText();
         final String className = enumType.getSimpleName();
 
-        // Support qualified class names like (ex: T.id or Scope.local)
-        if (text.startsWith(className)) {
+        // Support qualified class names like (ex: T.id, Scope.local, or Lifetime.DropMode.SOFT)
+        if (text.startsWith(className + ".")) {
             final String strippedText = text.substring(className.length() + 1);
+            return E.valueOf(enumType, strippedText);
+        } else if (enumType.getEnclosingClass() != null
+                && text.startsWith(enumType.getEnclosingClass().getSimpleName() + "." + className + ".")) {
+            final String prefix = enumType.getEnclosingClass().getSimpleName() + "." + className + ".";
+            final String strippedText = text.substring(prefix.length());
             return E.valueOf(enumType, strippedText);
         } else {
             return E.valueOf(enumType, text);

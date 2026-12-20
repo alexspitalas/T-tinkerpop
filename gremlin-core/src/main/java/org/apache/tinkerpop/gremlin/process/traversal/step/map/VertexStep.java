@@ -63,11 +63,23 @@ public class VertexStep<E extends Element> extends FlatMapStep<Vertex, E> implem
         if (this.allenFilterSteps == null) {
             this.allenFilterSteps = new ArrayList<>();
         }
+        allenFilterStep.setTraversal(this.getTraversal());
         this.allenFilterSteps.add(allenFilterStep);
     }
 
     public List<AllenFilterStep> getAllenFilterSteps() {
         return this.allenFilterSteps == null ? Collections.emptyList() : Collections.unmodifiableList(this.allenFilterSteps);
+    }
+
+    /**
+     * Returns {@code true} if this {@link VertexStep} honors folded {@link AllenFilterStep} predicates in
+     * {@link #flatMap(Traverser.Admin)}. Provider subclasses (e.g., {@code JanusGraphVertexStep}) that override
+     * {@link #flatMap(Traverser.Admin)} return {@code false} by default so
+     * {@link org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy}
+     * leaves {@link AllenFilterStep} in the traversal pipeline.
+     */
+    public boolean supportsAllenFilterPushdown() {
+        return this.getClass() == VertexStep.class;
     }
 
     @Override
@@ -152,11 +164,26 @@ public class VertexStep<E extends Element> extends FlatMapStep<Vertex, E> implem
     }
 
     @Override
+    public void setTraversal(final Traversal.Admin<?, ?> parentTraversal) {
+        super.setTraversal(parentTraversal);
+        if (this.allenFilterSteps != null) {
+            for (final AllenFilterStep allenStep : this.allenFilterSteps) {
+                allenStep.setTraversal(parentTraversal);
+            }
+        }
+    }
+
+    @Override
     public VertexStep<E> clone() {
         final VertexStep<E> clone = (VertexStep<E>) super.clone();
         clone.parameters = this.parameters.clone();
         if (this.allenFilterSteps != null) {
-            clone.allenFilterSteps = new ArrayList<>(this.allenFilterSteps);
+            clone.allenFilterSteps = new ArrayList<>(this.allenFilterSteps.size());
+            for (final AllenFilterStep allenStep : this.allenFilterSteps) {
+                final AllenFilterStep clonedStep = allenStep.clone();
+                clonedStep.setTraversal(clone.getTraversal());
+                clone.allenFilterSteps.add(clonedStep);
+            }
         }
         return clone;
     }

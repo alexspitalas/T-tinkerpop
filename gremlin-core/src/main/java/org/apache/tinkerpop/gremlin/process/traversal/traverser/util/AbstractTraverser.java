@@ -24,8 +24,18 @@ import org.apache.tinkerpop.gremlin.process.traversal.TraversalSideEffects;
 import org.apache.tinkerpop.gremlin.process.traversal.Traverser;
 import org.apache.tinkerpop.gremlin.process.traversal.step.util.EmptyPath;
 import org.apache.tinkerpop.gremlin.process.traversal.util.EmptyTraversalSideEffects;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalEdge;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertex;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertexProperty;
 import org.apache.tinkerpop.gremlin.structure.util.Attachable;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedEdge;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertex;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedVertexProperty;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceEdge;
 import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceFactory;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertexProperty;
 
 import java.util.Objects;
 import java.util.Set;
@@ -207,9 +217,25 @@ public abstract class AbstractTraverser<T> implements Traverser<T>, Traverser.Ad
         return Objects.hashCode(this.t);
     }
 
+    private static Lifetime extractTemporalScope(final Object obj) {
+        if (obj instanceof TemporalVertex) return ((TemporalVertex) obj).getLifetime();
+        if (obj instanceof TemporalEdge) return ((TemporalEdge) obj).getLifetime();
+        if (obj instanceof TemporalVertexProperty) return ((TemporalVertexProperty<?>) obj).getLifetime();
+        if (obj instanceof ReferenceVertex) return ((ReferenceVertex) obj).getTemporalScope();
+        if (obj instanceof DetachedVertex) return ((DetachedVertex) obj).getTemporalScope();
+        if (obj instanceof ReferenceEdge) return ((ReferenceEdge) obj).getTemporalScope();
+        if (obj instanceof DetachedEdge) return ((DetachedEdge) obj).getTemporalScope();
+        if (obj instanceof ReferenceVertexProperty) return ((ReferenceVertexProperty<?>) obj).getTemporalScope();
+        if (obj instanceof DetachedVertexProperty) return ((DetachedVertexProperty<?>) obj).getTemporalScope();
+        return null;
+    }
+
     @Override
     public boolean equals(final Object object) {
-        return object instanceof AbstractTraverser && Objects.equals(this.t, ((AbstractTraverser) object).t);
+        if (!(object instanceof AbstractTraverser)) return false;
+        final AbstractTraverser<?> that = (AbstractTraverser<?>) object;
+        return Objects.equals(this.t, that.t)
+                && Objects.equals(extractTemporalScope(this.t), extractTemporalScope(that.t));
     }
 
     @Override

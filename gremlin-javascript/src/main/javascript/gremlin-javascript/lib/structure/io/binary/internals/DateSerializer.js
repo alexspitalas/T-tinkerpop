@@ -24,6 +24,9 @@
 
 const { Buffer } = require('buffer');
 
+const MIN_JS_DATE_MS = -8640000000000000n;
+const MAX_JS_DATE_MS = 8640000000000000n;
+
 module.exports = class DateSerializer {
   constructor(ioc, ID) {
     this.ioc = ioc;
@@ -49,7 +52,8 @@ module.exports = class DateSerializer {
     }
 
     const v = Buffer.alloc(8);
-    v.writeBigInt64BE(BigInt(item.getTime()));
+    const rawMs = typeof item._rawEpochMillis === 'bigint' ? item._rawEpochMillis : BigInt(item.getTime());
+    v.writeBigInt64BE(rawMs);
     bufs.push(v);
 
     return Buffer.concat(bufs);
@@ -95,7 +99,16 @@ module.exports = class DateSerializer {
       len += 8;
 
       const ms = cursor.readBigInt64BE();
-      const v = new Date(Number(ms));
+      let v;
+      if (ms < MIN_JS_DATE_MS) {
+        v = new Date(-8640000000000000);
+        Object.defineProperty(v, '_rawEpochMillis', { value: ms, enumerable: false });
+      } else if (ms > MAX_JS_DATE_MS) {
+        v = new Date(8640000000000000);
+        Object.defineProperty(v, '_rawEpochMillis', { value: ms, enumerable: false });
+      } else {
+        v = new Date(Number(ms));
+      }
 
       return { v, len };
     } catch (err) {

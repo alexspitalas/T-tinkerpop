@@ -163,6 +163,23 @@ final class UtilSerializers {
         }
     }
 
+    public final static class SingletonSerializer<T> implements SerializerShim<T> {
+        private final T instance;
+
+        public SingletonSerializer(final T instance) {
+            this.instance = instance;
+        }
+
+        @Override
+        public <O extends OutputShim> void write(final KryoShim<?, O> kryo, final O output, final T object) {
+        }
+
+        @Override
+        public <I extends InputShim> T read(final KryoShim<I, ?> kryo, final I input, final Class<T> clazz) {
+            return this.instance;
+        }
+    }
+
     static final class UUIDSerializer implements SerializerShim<UUID> {
 
         public UUIDSerializer() {

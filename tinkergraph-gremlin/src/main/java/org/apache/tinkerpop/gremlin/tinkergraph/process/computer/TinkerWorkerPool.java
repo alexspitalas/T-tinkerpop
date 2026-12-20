@@ -48,6 +48,7 @@ public final class TinkerWorkerPool implements AutoCloseable {
 
     private static final BasicThreadFactory THREAD_FACTORY_WORKER = new BasicThreadFactory.Builder().namingPattern("tinker-worker-%d").build();
 
+    private final AbstractTinkerGraph graph;
     private final int numberOfWorkers;
     private final ExecutorService workerPool;
     private final CompletionService<Object> completionService;
@@ -58,6 +59,7 @@ public final class TinkerWorkerPool implements AutoCloseable {
     private final List<List<Vertex>> workerVertices = new ArrayList<>();
 
     public TinkerWorkerPool(final AbstractTinkerGraph graph, final TinkerMemory memory, final int numberOfWorkers) {
+        this.graph = graph;
         this.numberOfWorkers = numberOfWorkers;
         this.workerPool = Executors.newFixedThreadPool(numberOfWorkers, THREAD_FACTORY_WORKER);
         this.completionService = new ExecutorCompletionService<>(this.workerPool);
@@ -99,11 +101,17 @@ public final class TinkerWorkerPool implements AutoCloseable {
             this.completionService.submit(() -> {
                 final VertexProgram vp = this.vertexProgramPool.take();
                 final TinkerWorkerMemory workerMemory = this.workerMemoryPool.poll();
-                final List<Vertex> vertices = this.workerVertices.get(index);
-                worker.accept(vertices.iterator(), vp, workerMemory);
-                this.vertexProgramPool.offer(vp);
-                this.workerMemoryPool.offer(workerMemory);
-                return null;
+                try {
+                    final List<Vertex> vertices = this.workerVertices.get(index);
+                    worker.accept(vertices.iterator(), vp, workerMemory);
+                    return null;
+                } finally {
+                    this.vertexProgramPool.offer(vp);
+                    if (workerMemory != null) {
+                        this.workerMemoryPool.offer(workerMemory);
+                    }
+                    closeWorkerTransactionIfOpen();
+                }
             });
         }
         for (int i = 0; i < this.numberOfWorkers; i++) {
@@ -121,9 +129,13 @@ public final class TinkerWorkerPool implements AutoCloseable {
         for (int i = 0; i < this.numberOfWorkers; i++) {
             this.completionService.submit(() -> {
                 final MapReduce mr = this.mapReducePool.take();
-                worker.accept(mr);
-                this.mapReducePool.offer(mr);
-                return null;
+                try {
+                    worker.accept(mr);
+                    return null;
+                } finally {
+                    this.mapReducePool.offer(mr);
+                    closeWorkerTransactionIfOpen();
+                }
             });
         }
         for (int i = 0; i < this.numberOfWorkers; i++) {
@@ -134,6 +146,12 @@ public final class TinkerWorkerPool implements AutoCloseable {
             } catch (final Exception e) {
                 throw new IllegalStateException(e.getMessage(), e);
             }
+        }
+    }
+
+    private void closeWorkerTransactionIfOpen() {
+        if (this.graph.features().graph().supportsTransactions() && this.graph.tx().isOpen()) {
+            this.graph.tx().rollback();
         }
     }
 

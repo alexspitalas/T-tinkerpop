@@ -98,13 +98,27 @@ namespace Gremlin.Net.Process.Traversal.Translator
             return sb.ToString();
         }
 
+        private static readonly HashSet<string> TemporalStepNames = new HashSet<string>
+        {
+            "lifetime", "addInterval", "dropInterval", "lifetimeProperty",
+            "getStartTime", "getEndTime", "getLifetime",
+            "atTime", "window",
+            "temporalAfter", "temporalBefore", "temporalContains", "temporalDuring",
+            "temporalEquals", "temporalFinishes", "temporalFinishedBy",
+            "temporalMeets", "temporalMetBy", "temporalOverlaps", "temporalOverlappedBy",
+            "temporalStarts", "temporalStartedBy", "temporalIntersects", "temporalDisjoint",
+            "continuousPath", "sequentialPath", "pairwiseContinuousPath",
+            "temporalPageRank", "tbfs", "temporalShortestPath"
+        };
+
         private string TranslateStep(Instruction step)
         {
             if (step.OperatorName == "with")
             {
                 return $".{step.OperatorName}({TranslateWithArguments(step.Arguments)})";
             }
-            return $".{step.OperatorName}({TranslateArguments(step.Arguments)})";
+            var exactEpochMillis = TemporalStepNames.Contains(step.OperatorName);
+            return $".{step.OperatorName}({TranslateArguments(step.Arguments, exactEpochMillis)})";
         }
         
         private string TranslateWithArguments(dynamic?[] arguments)
@@ -117,7 +131,9 @@ namespace Gremlin.Net.Process.Traversal.Translator
             {
                 return string.Join(", ", arguments.Select(a => IndexOptionsTranslation[a]));
             }
-            return string.Join(", ", arguments.Select(TranslateArgument));
+            var exactEpochMillis = arguments.Length > 0 &&
+                                   (Equals(arguments[0], TemporalShortestPath.InitialTime) || Equals(arguments[0], "initialTime"));
+            return string.Join(", ", arguments.Select(a => TranslateArgument(a, exactEpochMillis)));
         }
 
         private static readonly Dictionary<object, string> PropertyMapOptionsTranslation = new Dictionary<object, string>
@@ -138,10 +154,12 @@ namespace Gremlin.Net.Process.Traversal.Translator
             { WithOptions.Map, "WithOptions.map" }
         };
 
-        private string TranslateArguments(IEnumerable<object?> arguments) =>
-            string.Join(", ", arguments.Select(TranslateArgument));
+        private string TranslateArguments(IEnumerable<object?> arguments, bool exactEpochMillis = false) =>
+            string.Join(", ", arguments.Select(a => TranslateArgument(a, exactEpochMillis)));
 
-        private string TranslateArgument(object? argument)
+        private string TranslateArgument(object? argument) => TranslateArgument(argument, false);
+
+        private string TranslateArgument(object? argument, bool exactEpochMillis)
         {
             return argument switch
             {
@@ -149,10 +167,20 @@ namespace Gremlin.Net.Process.Traversal.Translator
                 string str => $"'{str}'",
                 char c => $"'{c}'",
                 bool b => b ? "true" : "false",
-                DateTimeOffset dto => TranslateDateTimeOffset(dto),
-                DateTime dt => TranslateDateTimeOffset(dt),
+                DateTimeOffset dto => TranslateDateTimeOffset(dto, exactEpochMillis),
+                DateTime dt => TranslateDateTime(dt, exactEpochMillis),
                 Guid guid => $"UUID.fromString('{guid}')",
+                TemporalP tp => TranslateTemporalP(tp),
                 P p => TranslateP(p),
+                Lifetime lt => TranslateLifetime(lt),
+                Interval iv => TranslateInterval(iv),
+                GeneralizedRelation gr => TranslateGeneralizedRelation(gr),
+                GeneralizedIntervalRelation gir => TranslateGeneralizedIntervalRelation(gir),
+                LifetimeMode lm => $"LifetimeMode.{lm.EnumValue}",
+                DropMode dm => $"DropMode.{dm.EnumValue}",
+                TemporalPathTarget tpt => $"TemporalPathTarget.{tpt.EnumValue}",
+                Temporal t => $"Temporal.{t.EnumValue}",
+                TemporalQuantifier tq => $"Temporal.Quantifier.{tq.EnumValue}",
                 IDictionary dict => TranslateDictionary(dict),
                 IEnumerable e => TranslateCollection(e),
                 ITraversal t => TranslateTraversal(t),
@@ -161,19 +189,106 @@ namespace Gremlin.Net.Process.Traversal.Translator
             };
         }
         
-        private static string TranslateDateTimeOffset(DateTimeOffset dto)
+        private static string TranslateDateTimeOffset(DateTimeOffset dto, bool exactEpochMillis)
         {
-            var year = dto.Year - 1900;
-            var month = dto.Month - 1;
-            var dayOfMonth = dto.Day;
-            var hour = dto.Hour;
-            var minute = dto.Minute;
-            var second = dto.Second;
+            if (exactEpochMillis || dto.Offset != TimeSpan.Zero || (dto.Ticks % TimeSpan.TicksPerSecond) != 0
+                || dto.Year < 1900 || dto.Year > 9999)
+            {
+                return $"new Date({dto.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)}L)";
+            }
+            return TranslateLegacyDateFields(dto.Year, dto.Month, dto.Day, dto.Hour, dto.Minute, dto.Second);
+        }
+
+        private static string TranslateDateTime(DateTime dt, bool exactEpochMillis)
+        {
+            if (exactEpochMillis || dt.Kind == DateTimeKind.Utc || (dt.Ticks % TimeSpan.TicksPerSecond) != 0
+                || dt.Year < 1900 || dt.Year > 9999)
+            {
+                var utcDto = dt.Kind == DateTimeKind.Unspecified
+                    ? new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc))
+                    : new DateTimeOffset(dt);
+                return $"new Date({utcDto.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)}L)";
+            }
+            return TranslateLegacyDateFields(dt.Year, dt.Month, dt.Day, dt.Hour, dt.Minute, dt.Second);
+        }
+
+        private static string TranslateLegacyDateFields(int yearVal, int monthVal, int dayOfMonth, int hour, int minute, int second)
+        {
+            var year = yearVal - 1900;
+            var month = monthVal - 1;
             return $"new Date({year}, {month}, {dayOfMonth}, {hour}, {minute}, {second})";
         }
+
+        private string TranslateTemporalP(TemporalP tp)
+        {
+            var sb = new StringBuilder();
+            sb.Append("TemporalP.").Append(tp.BiPredicate.EnumValue).Append('(');
+            object? value = tp.Value;
+            sb.Append(TranslateArgument(value, true));
+            if (tp.GeneralizedRelation != null)
+            {
+                sb.Append(',').Append(TranslateGeneralizedRelation(tp.GeneralizedRelation));
+            }
+            else if (tp.GeneralizedIntervalRelation != null)
+            {
+                sb.Append(',').Append(TranslateGeneralizedIntervalRelation(tp.GeneralizedIntervalRelation));
+            }
+            sb.Append(')');
+            if (tp.Quantifier.Equals(TemporalQuantifier.Any))
+            {
+                sb.Append(".any()");
+            }
+            if (tp.IsNegated)
+            {
+                sb.Append(".negate()");
+            }
+            return sb.ToString();
+        }
+
+        private static string TranslateLifetime(Lifetime lt)
+        {
+            if (lt.IsEmpty)
+                return "Lifetime.empty()";
+            if (lt.IsUnbounded)
+                return "Lifetime.UNBOUNDED";
+            return $"Lifetime.fromTemporalIntervals('{lt.ToTemporalIntervalsString()}')";
+        }
+
+        private static string TranslateInterval(Interval iv) =>
+            $"new Lifetime.Interval({iv.StartMillis.ToString(CultureInfo.InvariantCulture)}L,{iv.EndMillis.ToString(CultureInfo.InvariantCulture)}L)";
+
+        private static string TranslateGeneralizedRelation(GeneralizedRelation gr)
+        {
+            var sb = new StringBuilder("new GeneralizedRelation(")
+                .Append(gr.P.ToString(CultureInfo.InvariantCulture))
+                .Append(',')
+                .Append(gr.Q.ToString(CultureInfo.InvariantCulture));
+            for (var i = 0; i < gr.Zones.Count; i++)
+            {
+                sb.Append(',').Append(gr.Zones[i].ToString(CultureInfo.InvariantCulture));
+            }
+            sb.Append(')');
+            return sb.ToString();
+        }
+
+        private static string TranslateGeneralizedIntervalRelation(GeneralizedIntervalRelation gir)
+        {
+            if (gir.IsEmpty || gir.Lower == null || gir.Upper == null)
+            {
+                return $"GeneralizedIntervalRelation.empty({gir.P.ToString(CultureInfo.InvariantCulture)},{gir.Q.ToString(CultureInfo.InvariantCulture)})";
+            }
+            return $"new GeneralizedIntervalRelation({TranslateGeneralizedRelation(gir.Lower)},{TranslateGeneralizedRelation(gir.Upper)})";
+        }
         
+        private static bool ContainsTemporalP(object? obj) =>
+            obj is TemporalP || (obj is P nested && (ContainsTemporalP(nested.Value) || ContainsTemporalP(nested.Other)));
+
         private string TranslateP(P p)
         {
+            if ((p.OperatorName == "and" || p.OperatorName == "or") && p.Other != null && ContainsTemporalP(p))
+            {
+                return $"{TranslateArgument(p.Value)}.{p.OperatorName}({TranslateArgument(p.Other)})";
+            }
             return p.Other == null
                 ? $"P.{p.OperatorName}({TranslateArgument(p.Value)})"
                 : $"P.{p.OperatorName}({TranslateArgument(p.Value)}, {TranslateArgument(p.Other)})";
@@ -197,6 +312,13 @@ namespace Gremlin.Net.Process.Traversal.Translator
 
         private string TranslateStrategy(AbstractTraversalStrategy strategy)
         {
+            if (strategy.Configuration.Count == 0 &&
+                (strategy.StrategyName == "TemporalGraphViewStrategy" ||
+                 strategy.StrategyName == "TemporalGraphStepStrategy"))
+            {
+                return $"{strategy.StrategyName}.instance()";
+            }
+
             var config = string.Join(", ",
                 strategy.Configuration.Select(opt =>
                     $"{(strategy.StrategyName == nameof(OptionsStrategy) ? $"'{opt.Key}'" : opt.Key)}: {TranslateArgument(opt.Value)}"));

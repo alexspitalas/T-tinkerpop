@@ -141,4 +141,89 @@ public class IntervalTreeTest {
         assertTrue(startAt300.contains("P1"));
         assertTrue(startAt300.contains("E5"));
     }
+
+    @Test
+    public void shouldFindPointNodeAtWindowStartBoundary() {
+        IntervalTree<String> tree = new IntervalTree<>();
+        tree.put(100, 100, "P100");
+        tree.put(50, 90, "E_BEFORE");
+
+        // Point [100, 100] overlaps half-open window [100, 200) even when node.maxEnd == 100 == queryStart
+        Set<String> res = tree.searchOverlaps(100, 200);
+        assertEquals(1, res.size());
+        assertTrue(res.contains("P100"));
+
+        // Point [100, 100] does NOT overlap [101, 200)
+        assertTrue(tree.searchOverlaps(101, 200).isEmpty());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectInvertedIntervalBoundsOnPut() {
+        final IntervalTree<String> tree = new IntervalTree<>();
+        tree.put(200L, 100L, "bad");
+    }
+
+    @Test
+    public void shouldKeepEndIndexSynchronizedAcrossTwoChildDeletesAndSkewedIntervals() {
+        final IntervalTree<String> tree = new IntervalTree<>();
+        for (int i = 1; i <= 50; i++) {
+            tree.put(i * 10L, i * 10L + 5L, "S" + i);
+        }
+        for (int i = 1; i <= 50; i++) {
+            tree.put(0L, 1_000_000L + i, "LONG" + i);
+        }
+        for (int i = 10; i <= 30; i += 2) {
+            tree.remove(i * 10L, i * 10L + 5L, "S" + i);
+        }
+        assertTrue(tree.searchByEndTime(105L).isEmpty());
+        final Set<String> at115 = tree.searchByEndTime(115L);
+        assertEquals(1, at115.size());
+        assertTrue(at115.contains("S11"));
+        final Set<String> endingBefore150 = tree.searchEndingBefore(150L);
+        assertEquals(11, endingBefore150.size());
+        assertFalse(endingBefore150.contains("S10"));
+        assertFalse(endingBefore150.contains("LONG1"));
+    }
+
+    @Test
+    public void shouldHandleEndIndexCollisionsAndSingletonDemotion() {
+        final IntervalTree<String> tree = new IntervalTree<>();
+        // 1 node at end=500 (singleton fast-path)
+        tree.put(100L, 500L, "A");
+        assertEquals(1, tree.searchByEndTime(500L).size());
+        assertTrue(tree.searchByEndTime(500L).contains("A"));
+
+        // Promote to collision bucket (2 then 3 distinct start-keys sharing end=500)
+        tree.put(200L, 500L, "B");
+        tree.put(300L, 500L, "C");
+        tree.put(200L, 500L, "B2"); // second element in same (200,500) node
+        Set<String> allAt500 = tree.searchByEndTime(500L);
+        assertEquals(4, allAt500.size());
+        assertTrue(allAt500.contains("A") && allAt500.contains("B") && allAt500.contains("B2") && allAt500.contains("C"));
+        assertEquals(4, tree.searchEndingAtOrBefore(500L).size());
+        assertEquals(4, tree.searchEndingBefore(501L).size());
+        assertTrue(tree.searchEndingBefore(500L).isEmpty());
+
+        // Remove B (node still holds B2) -> still 3 nodes in bucket
+        tree.remove(200L, 500L, "B");
+        assertEquals(3, tree.searchByEndTime(500L).size());
+        assertFalse(tree.searchByEndTime(500L).contains("B"));
+        assertTrue(tree.searchByEndTime(500L).contains("B2"));
+
+        // Remove B2 (deletes node (200,500)) -> 2 nodes remain in bucket
+        tree.remove(200L, 500L, "B2");
+        assertEquals(2, tree.searchByEndTime(500L).size());
+
+        // Remove A -> demotes bucket back to singleton Node (300,500)
+        tree.remove(100L, 500L, "A");
+        Set<String> singleAt500 = tree.searchByEndTime(500L);
+        assertEquals(1, singleAt500.size());
+        assertTrue(singleAt500.contains("C"));
+        assertEquals(1, tree.searchEndingBefore(501L).size());
+
+        // Remove C -> removes end=500 entry completely
+        tree.remove(300L, 500L, "C");
+        assertTrue(tree.searchByEndTime(500L).isEmpty());
+        assertTrue(tree.searchEndingBefore(501L).isEmpty());
+    }
 }

@@ -19,9 +19,14 @@
 
 package org.apache.tinkerpop.gremlin.process.traversal;
 
+import org.apache.tinkerpop.gremlin.structure.Element;
+import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedRelation;
 import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.util.detached.DetachedElement;
+import org.apache.tinkerpop.gremlin.structure.util.empty.EmptyGraph;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceElement;
 
 import java.util.List;
 import java.util.Objects;
@@ -37,6 +42,7 @@ public class TemporalP extends P<Object> {
     private GeneralizedRelation generalizedRelation;
     private GeneralizedIntervalRelation generalizedIntervalRelation;
     private Temporal.Quantifier quantifier = Temporal.Quantifier.ALL;
+    private boolean negated = false;
 
     public TemporalP(final PBiPredicate<Object, Object> biPredicate, final Object value) {
         super(biPredicate, value);
@@ -80,6 +86,10 @@ public class TemporalP extends P<Object> {
         return quantifier;
     }
 
+    public boolean isNegated() {
+        return negated;
+    }
+
     /**
      * Configures this predicate to evaluate existential sub-interval semantics ({@link Temporal.Quantifier#ANY}):
      * returns {@code true} if at least one sub-interval of the left operand and at least one sub-interval of
@@ -99,15 +109,59 @@ public class TemporalP extends P<Object> {
     }
 
     @Override
+    public TemporalP negate() {
+        if (!this.negated && this.quantifier == Temporal.Quantifier.ALL) {
+            if (this.biPredicate == Temporal.intersects) {
+                return new TemporalP(Temporal.disjoint, this.originalValue);
+            }
+            if (this.biPredicate == Temporal.disjoint) {
+                return new TemporalP(Temporal.intersects, this.originalValue);
+            }
+        }
+        final TemporalP copy = this.clone();
+        copy.negated = !this.negated;
+        return copy;
+    }
+
+    @Override
     public boolean test(final Object testValue) {
+        return test(testValue, null);
+    }
+
+    public boolean test(final Object testValue, final Graph fallbackGraph) {
+        final Graph g = fallbackGraph != null ? fallbackGraph : inferGraph(testValue, this.value);
+        final Lifetime l1 = Temporal.extractLifetime(testValue, g);
+        final Lifetime l2 = Temporal.extractLifetime(this.value, g);
+        if (l1 == null || l2 == null || l1.isEmpty() || l2.isEmpty()) {
+            return false;
+        }
+        final boolean matched = evaluatePositive(l1, l2);
+        return this.negated ? !matched : matched;
+    }
+
+    private static Graph inferGraph(final Object a, final Object b) {
+        final Graph g1 = safeGraphOf(a);
+        return g1 != null ? g1 : safeGraphOf(b);
+    }
+
+    private static Graph safeGraphOf(final Object obj) {
+        if (obj instanceof Element && !(obj instanceof ReferenceElement) && !(obj instanceof DetachedElement)) {
+            try {
+                final Graph g = ((Element) obj).graph();
+                return (g != null && !(g instanceof EmptyGraph)) ? g : null;
+            } catch (final RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private boolean evaluatePositive(final Lifetime l1, final Lifetime l2) {
         if (this.biPredicate == Temporal.generalized) {
             if (this.generalizedRelation != null) {
                 if (this.quantifier == Temporal.Quantifier.ANY
                         && this.generalizedRelation.getP() <= 2
                         && this.generalizedRelation.getQ() <= 2) {
-                    final Lifetime l1 = Temporal.extractLifetime(testValue);
-                    final Lifetime l2 = Temporal.extractLifetime(this.value);
-                    if (l1 == null || l2 == null || l1.isEmpty() || l2.isEmpty()) return false;
                     final long[] r1 = l1.getRawIntervals();
                     final long[] r2 = l2.getRawIntervals();
                     final int n1 = r1.length >>> 1;
@@ -123,15 +177,12 @@ public class TemporalP extends P<Object> {
                     }
                     return false;
                 }
-                return this.generalizedRelation.test(testValue, this.value);
+                return this.generalizedRelation.test(l1, l2);
             }
             if (this.generalizedIntervalRelation != null) {
                 if (this.quantifier == Temporal.Quantifier.ANY
                         && this.generalizedIntervalRelation.getP() <= 2
                         && this.generalizedIntervalRelation.getQ() <= 2) {
-                    final Lifetime l1 = Temporal.extractLifetime(testValue);
-                    final Lifetime l2 = Temporal.extractLifetime(this.value);
-                    if (l1 == null || l2 == null || l1.isEmpty() || l2.isEmpty()) return false;
                     final long[] r1 = l1.getRawIntervals();
                     final long[] r2 = l2.getRawIntervals();
                     final int n1 = r1.length >>> 1;
@@ -147,13 +198,13 @@ public class TemporalP extends P<Object> {
                     }
                     return false;
                 }
-                return this.generalizedIntervalRelation.test(testValue, this.value);
+                return this.generalizedIntervalRelation.test(l1, l2);
             }
         }
-        if (this.quantifier == Temporal.Quantifier.ANY && this.biPredicate instanceof Temporal) {
-            return ((Temporal) this.biPredicate).testAny(testValue, this.value);
+        if (this.biPredicate instanceof Temporal) {
+            return ((Temporal) this.biPredicate).test(l1, l2, this.quantifier);
         }
-        return super.test(testValue);
+        return this.biPredicate.test(l1, l2);
     }
 
     public static TemporalP intersects(final Object value) { return new TemporalP(Temporal.intersects, value); }
@@ -234,6 +285,46 @@ public class TemporalP extends P<Object> {
     }
 
     /**
+     * Creates a negated {@link TemporalP} for the given {@link Temporal} operator evaluated under holistic
+     * whole-lifetime semantics ({@link Temporal.Quantifier#ALL}).
+     */
+    public static TemporalP not(final Temporal op, final Object value) {
+        return new TemporalP(Objects.requireNonNull(op, "op cannot be null"), value).negate();
+    }
+
+    /**
+     * Creates a negated {@link TemporalP} for the given {@link Temporal} operator evaluated under existential
+     * sub-interval semantics ({@link Temporal.Quantifier#ANY}).
+     */
+    public static TemporalP notAny(final Temporal op, final Object value) {
+        return new TemporalP(Objects.requireNonNull(op, "op cannot be null"), value).any().negate();
+    }
+
+    public static TemporalP notGeneralized(final Object value, final GeneralizedRelation relation) {
+        return new TemporalP(value, relation).negate();
+    }
+
+    public static TemporalP notGeneralized(final Object value, final GeneralizedIntervalRelation intervalRelation) {
+        return new TemporalP(value, intervalRelation).negate();
+    }
+
+    public static TemporalP notGeneralized(final Object value) {
+        return new TemporalP(Temporal.generalized, value).negate();
+    }
+
+    public static TemporalP notAnyGeneralized(final Object value, final GeneralizedRelation relation) {
+        return new TemporalP(value, relation).any().negate();
+    }
+
+    public static TemporalP notAnyGeneralized(final Object value, final GeneralizedIntervalRelation intervalRelation) {
+        return new TemporalP(value, intervalRelation).any().negate();
+    }
+
+    public static TemporalP notAnyGeneralized(final Object value) {
+        return new TemporalP(Temporal.generalized, value).any().negate();
+    }
+
+    /**
      * Returns the algebraic transpose (converse) of this {@link TemporalP} predicate, preserving its {@link Temporal.Quantifier}.
      */
     public TemporalP transpose() {
@@ -252,6 +343,7 @@ public class TemporalP extends P<Object> {
             transposed = this.clone();
         }
         transposed.quantifier = this.quantifier;
+        transposed.negated = this.negated;
         return transposed;
     }
 
@@ -260,18 +352,20 @@ public class TemporalP extends P<Object> {
         if (!super.equals(other)) return false;
         final TemporalP that = (TemporalP) other;
         return this.quantifier == that.quantifier
+                && this.negated == that.negated
                 && Objects.equals(this.generalizedRelation, that.generalizedRelation)
                 && Objects.equals(this.generalizedIntervalRelation, that.generalizedIntervalRelation);
     }
 
     @Override
     public int hashCode() {
-        return super.hashCode() ^ Objects.hash(this.quantifier, this.generalizedRelation, this.generalizedIntervalRelation);
+        return super.hashCode() ^ Objects.hash(this.quantifier, this.negated, this.generalizedRelation, this.generalizedIntervalRelation);
     }
 
     @Override
     public String toString() {
-        final String suffix = this.quantifier == Temporal.Quantifier.ANY ? ".any()" : "";
+        final String suffix = (this.quantifier == Temporal.Quantifier.ANY ? ".any()" : "")
+                + (this.negated ? ".negate()" : "");
         if (this.biPredicate == Temporal.generalized) {
             if (this.generalizedRelation != null) {
                 return "generalized(" + this.value + ", " + this.generalizedRelation + ")" + suffix;
@@ -289,6 +383,7 @@ public class TemporalP extends P<Object> {
         clone.generalizedRelation = this.generalizedRelation;
         clone.generalizedIntervalRelation = this.generalizedIntervalRelation;
         clone.quantifier = this.quantifier;
+        clone.negated = this.negated;
         return clone;
     }
 }

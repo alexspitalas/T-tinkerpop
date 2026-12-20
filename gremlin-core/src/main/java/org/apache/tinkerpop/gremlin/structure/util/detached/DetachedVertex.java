@@ -25,7 +25,10 @@ import org.apache.tinkerpop.gremlin.structure.Graph;
 import org.apache.tinkerpop.gremlin.structure.Property;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
 import org.apache.tinkerpop.gremlin.structure.VertexProperty;
+import org.apache.tinkerpop.gremlin.structure.temporal.Lifetime;
+import org.apache.tinkerpop.gremlin.structure.temporal.TemporalVertex;
 import org.apache.tinkerpop.gremlin.structure.util.StringFactory;
+import org.apache.tinkerpop.gremlin.structure.util.reference.ReferenceVertex;
 import org.apache.tinkerpop.gremlin.util.iterator.IteratorUtils;
 
 import java.util.ArrayList;
@@ -53,10 +56,19 @@ public class DetachedVertex extends DetachedElement<Vertex> implements Vertex {
     private static final String VALUE = "value";
     private static final String PROPERTIES = "properties";
 
+    private Lifetime temporalScope;
+
     private DetachedVertex() {}
 
     protected DetachedVertex(final Vertex vertex, final boolean withProperties) {
         super(vertex);
+        if (vertex instanceof TemporalVertex) {
+            this.temporalScope = ((TemporalVertex) vertex).getLifetime();
+        } else if (vertex instanceof DetachedVertex) {
+            this.temporalScope = ((DetachedVertex) vertex).temporalScope;
+        } else if (vertex instanceof ReferenceVertex) {
+            this.temporalScope = ((ReferenceVertex) vertex).getTemporalScope();
+        }
 
         // only serialize properties if requested, and there are meta properties present. this prevents unnecessary
         // object creation of a new HashMap of a new HashMap which will just be empty.  it will use
@@ -97,6 +109,10 @@ public class DetachedVertex extends DetachedElement<Vertex> implements Vertex {
                 this.properties.get(property.key()).add(property);
             });
         }
+    }
+
+    public Lifetime getTemporalScope() {
+        return this.temporalScope;
     }
 
     @Override

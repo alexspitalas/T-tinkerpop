@@ -34,6 +34,8 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TestName;
 
+import java.net.URISyntaxException;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -72,10 +74,10 @@ public class AuthorizerTest {
     public TestName name = new TestName();
 
     @Before
-    public void setup() {
+    public void setup() throws URISyntaxException {
         final Map<String, Object> config = new HashMap<>();
         final String yamlName = "org/apache/tinkerpop/gremlin/server/allow-list.yaml";
-        String file = Objects.requireNonNull(getClass().getClassLoader().getResource(yamlName)).getFile();
+        String file = Paths.get(Objects.requireNonNull(getClass().getClassLoader().getResource(yamlName)).toURI()).toString();
         config.put(AllowListAuthorizer.KEY_AUTHORIZATION_ALLOWLIST, file);
         authorizer = new AllowListAuthorizer();
         authorizer.setup(config);

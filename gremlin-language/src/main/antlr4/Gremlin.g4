@@ -309,6 +309,36 @@ traversalMethod
     | traversalMethod_asDate
     | traversalMethod_dateAdd
     | traversalMethod_dateDiff
+    | traversalMethod_lifetime
+    | traversalMethod_lifetimeProperty
+    | traversalMethod_addInterval
+    | traversalMethod_dropInterval
+    | traversalMethod_getStartTime
+    | traversalMethod_getEndTime
+    | traversalMethod_getLifetime
+    | traversalMethod_atTime
+    | traversalMethod_window
+    | traversalMethod_temporalBefore
+    | traversalMethod_temporalAfter
+    | traversalMethod_temporalMeets
+    | traversalMethod_temporalMetBy
+    | traversalMethod_temporalOverlaps
+    | traversalMethod_temporalOverlappedBy
+    | traversalMethod_temporalStarts
+    | traversalMethod_temporalStartedBy
+    | traversalMethod_temporalFinishes
+    | traversalMethod_temporalFinishedBy
+    | traversalMethod_temporalDuring
+    | traversalMethod_temporalContains
+    | traversalMethod_temporalEquals
+    | traversalMethod_temporalIntersects
+    | traversalMethod_temporalDisjoint
+    | traversalMethod_continuousPath
+    | traversalMethod_sequentialPath
+    | traversalMethod_pairwiseContinuousPath
+    | traversalMethod_temporalPageRank
+    | traversalMethod_tbfs
+    | traversalMethod_temporalShortestPath
     ;
 
 traversalMethod_V
@@ -944,6 +974,134 @@ traversalMethod_dateDiff
     | 'dateDiff' LPAREN dateArgument RPAREN #traversalMethod_dateDiff_Date
     ;
 
+traversalMethod_lifetime
+    : 'lifetime' LPAREN genericLiteralArgument RPAREN #traversalMethod_lifetime_Object
+    | 'lifetime' LPAREN genericLiteralArgument COMMA genericLiteralArgument RPAREN #traversalMethod_lifetime_Object_Object
+    ;
+
+traversalMethod_lifetimeProperty
+    : 'lifetimeProperty' LPAREN stringArgument COMMA genericLiteralArgument COMMA genericLiteralArgument RPAREN #traversalMethod_lifetimeProperty_String_Object_Object
+    | 'lifetimeProperty' LPAREN stringArgument COMMA genericLiteralArgument COMMA genericLiteralArgument COMMA genericLiteralArgument RPAREN #traversalMethod_lifetimeProperty_String_Object_Object_Object
+    ;
+
+traversalMethod_addInterval
+    : 'addInterval' LPAREN genericLiteralArgument COMMA genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_dropInterval
+    : 'dropInterval' LPAREN genericLiteralArgument COMMA genericLiteralArgument RPAREN #traversalMethod_dropInterval_Object_Object
+    | 'dropInterval' LPAREN genericLiteralArgument COMMA genericLiteralArgument COMMA traversalDropModeArgument RPAREN #traversalMethod_dropInterval_Object_Object_DropMode
+    ;
+
+traversalMethod_getStartTime
+    : 'getStartTime' LPAREN RPAREN
+    ;
+
+traversalMethod_getEndTime
+    : 'getEndTime' LPAREN RPAREN
+    ;
+
+traversalMethod_getLifetime
+    : 'getLifetime' LPAREN RPAREN
+    ;
+
+traversalMethod_atTime
+    : 'atTime' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_window
+    : 'window' LPAREN genericLiteralArgument RPAREN #traversalMethod_window_Object
+    | 'window' LPAREN genericLiteralArgument COMMA genericLiteralArgument RPAREN #traversalMethod_window_Object_Object
+    ;
+
+traversalMethod_temporalBefore
+    : 'temporalBefore' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalAfter
+    : 'temporalAfter' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalMeets
+    : 'temporalMeets' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalMetBy
+    : 'temporalMetBy' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalOverlaps
+    : 'temporalOverlaps' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalOverlappedBy
+    : 'temporalOverlappedBy' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalStarts
+    : 'temporalStarts' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalStartedBy
+    : 'temporalStartedBy' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalFinishes
+    : 'temporalFinishes' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalFinishedBy
+    : 'temporalFinishedBy' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalDuring
+    : 'temporalDuring' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalContains
+    : 'temporalContains' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalEquals
+    : 'temporalEquals' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalIntersects
+    : 'temporalIntersects' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_temporalDisjoint
+    : 'temporalDisjoint' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalMethod_continuousPath
+    : 'continuousPath' LPAREN stringLiteralVarargs RPAREN
+    ;
+
+traversalMethod_sequentialPath
+    : 'sequentialPath' LPAREN stringLiteralVarargs RPAREN #traversalMethod_sequentialPath_String
+    | 'sequentialPath' LPAREN integerArgument COMMA integerArgument (COMMA stringLiteralVarargs)? RPAREN #traversalMethod_sequentialPath_long_long_String
+    ;
+
+traversalMethod_pairwiseContinuousPath
+    : 'pairwiseContinuousPath' LPAREN stringLiteralVarargs RPAREN #traversalMethod_pairwiseContinuousPath_String
+    | 'pairwiseContinuousPath' LPAREN booleanArgument (COMMA stringLiteralVarargs)? RPAREN #traversalMethod_pairwiseContinuousPath_boolean_String
+    ;
+
+traversalMethod_temporalPageRank
+    : 'temporalPageRank' LPAREN RPAREN
+    ;
+
+traversalMethod_tbfs
+    : 'tbfs' LPAREN traversalTemporalPathTargetArgument COMMA genericLiteralArgument RPAREN #traversalMethod_tbfs_Target_Object
+    | 'tbfs' LPAREN genericLiteralArgument COMMA traversalTemporalPathTargetArgument COMMA traversalDirectionArgument (COMMA stringLiteralVarargs)? RPAREN #traversalMethod_tbfs_Object_Target_Direction_String
+    ;
+
+traversalMethod_temporalShortestPath
+    : 'temporalShortestPath' LPAREN RPAREN #traversalMethod_temporalShortestPath_Empty
+    | 'temporalShortestPath' LPAREN traversalTemporalPathTargetArgument COMMA genericLiteralArgument RPAREN #traversalMethod_temporalShortestPath_Target_Object
+    ;
+
 /*********************************************
     ARGUMENT AND TERMINAL RULES
 **********************************************/
@@ -990,6 +1148,10 @@ traversalStrategy
     | NEW 'EdgeLabelVerificationStrategy' LPAREN traversalStrategyArgs_EdgeLabelVerificationStrategy? (COMMA traversalStrategyArgs_EdgeLabelVerificationStrategy)* RPAREN
 //  | 'LambdaRestrictionStrategy' - not supported as we don't support lambdas in any situation
     | 'ReadOnlyStrategy'
+    | 'TemporalGraphViewStrategy'
+    | 'TemporalGraphViewStrategy.instance' LPAREN RPAREN
+    | 'TemporalGraphStepStrategy'
+    | 'TemporalGraphStepStrategy.instance' LPAREN RPAREN
     | NEW 'ReservedKeysVerificationStrategy' LPAREN traversalStrategyArgs_ReservedKeysVerificationStrategy? (COMMA traversalStrategyArgs_ReservedKeysVerificationStrategy)* RPAREN
 //  | 'StandardVerificationStrategy' - not supported since this is an interal strategy
     ;
@@ -1106,6 +1268,48 @@ traversalDT
     | 'day' | 'DT.day'
     ;
 
+traversalDropMode
+    : 'SOFT' | 'DropMode.SOFT' | 'Lifetime.DropMode.SOFT'
+    | 'HARD' | 'DropMode.HARD' | 'Lifetime.DropMode.HARD'
+    ;
+
+traversalLifetimeMode
+    : 'REPLACE' | 'LifetimeMode.REPLACE' | 'LifetimeStep.LifetimeMode.REPLACE'
+    | 'ADD' | 'LifetimeMode.ADD' | 'LifetimeStep.LifetimeMode.ADD'
+    | 'DROP' | 'LifetimeMode.DROP' | 'LifetimeStep.LifetimeMode.DROP'
+    ;
+
+traversalTemporalPathTarget
+    : 'EARLIEST_ARRIVAL' | 'TemporalPathTarget.EARLIEST_ARRIVAL'
+    | 'EARLIEST_DEPARTURE' | 'TemporalPathTarget.EARLIEST_DEPARTURE'
+    | 'LATEST_DEPARTURE' | 'TemporalPathTarget.LATEST_DEPARTURE'
+    | 'LATEST_ARRIVAL' | 'TemporalPathTarget.LATEST_ARRIVAL'
+    ;
+
+traversalTemporal
+    : 'Temporal.intersects'
+    | 'Temporal.disjoint'
+    | 'Temporal.overlaps'
+    | 'Temporal.precedes'
+    | 'Temporal.succeeds'
+    | 'Temporal.overlappedBy'
+    | 'Temporal.meets'
+    | 'Temporal.metBy'
+    | 'Temporal.during'
+    | 'Temporal.contains'
+    | 'Temporal.eq'
+    | 'Temporal.starts'
+    | 'Temporal.startedBy'
+    | 'Temporal.finishes'
+    | 'Temporal.finishedBy'
+    | 'Temporal.generalized'
+    ;
+
+traversalTemporalQuantifier
+    : 'Quantifier.ALL' | 'Temporal.Quantifier.ALL'
+    | 'Quantifier.ANY' | 'Temporal.Quantifier.ANY'
+    ;
+
 traversalPredicate
     : traversalPredicate_eq
     | traversalPredicate_neq
@@ -1127,9 +1331,36 @@ traversalPredicate
     | traversalPredicate_notContaining
     | traversalPredicate_regex
     | traversalPredicate_notRegex
+    | traversalPredicate_temporalIntersects
+    | traversalPredicate_temporalDisjoint
+    | traversalPredicate_temporalOverlaps
+    | traversalPredicate_temporalPrecedes
+    | traversalPredicate_temporalSucceeds
+    | traversalPredicate_temporalOverlappedBy
+    | traversalPredicate_temporalMeets
+    | traversalPredicate_temporalMetBy
+    | traversalPredicate_temporalDuring
+    | traversalPredicate_temporalContains
+    | traversalPredicate_temporalEq
+    | traversalPredicate_temporalStarts
+    | traversalPredicate_temporalStartedBy
+    | traversalPredicate_temporalFinishes
+    | traversalPredicate_temporalFinishedBy
+    | traversalPredicate_temporalBetween
+    | traversalPredicate_temporalGeneralized
+    | traversalPredicate_temporalAnyGeneralized
+    | traversalPredicate_temporalNotGeneralized
+    | traversalPredicate_temporalNotAnyGeneralized
+    | traversalPredicate_temporalAny
+    | traversalPredicate_temporalAll
+    | traversalPredicate_temporalNot
+    | traversalPredicate_temporalNotAny
     | traversalPredicate DOT 'and' LPAREN traversalPredicate RPAREN
     | traversalPredicate DOT 'or' LPAREN traversalPredicate RPAREN
     | traversalPredicate DOT 'negate' LPAREN RPAREN
+    | traversalPredicate DOT 'any' LPAREN RPAREN
+    | traversalPredicate DOT 'all' LPAREN RPAREN
+    | traversalPredicate DOT 'transpose' LPAREN RPAREN
     ;
 
 traversalTerminalMethod
@@ -1249,6 +1480,102 @@ traversalPredicate_notRegex
     : ('TextP.notRegex' | 'notRegex') LPAREN stringArgument RPAREN
     ;
 
+traversalPredicate_temporalIntersects
+    : ('TemporalP.intersects' | 'intersects') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalDisjoint
+    : ('TemporalP.disjoint' | 'disjoint') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalOverlaps
+    : ('TemporalP.overlaps' | 'overlaps') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalPrecedes
+    : ('TemporalP.precedes' | 'precedes') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalSucceeds
+    : ('TemporalP.succeeds' | 'succeeds') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalOverlappedBy
+    : ('TemporalP.overlappedBy' | 'overlappedBy') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalMeets
+    : ('TemporalP.meets' | 'meets') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalMetBy
+    : ('TemporalP.metBy' | 'metBy') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalDuring
+    : ('TemporalP.during' | 'during') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalContains
+    : ('TemporalP.contains' | 'contains') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalEq
+    : 'TemporalP.eq' LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalStarts
+    : ('TemporalP.starts' | 'starts') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalStartedBy
+    : ('TemporalP.startedBy' | 'startedBy') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalFinishes
+    : ('TemporalP.finishes' | 'finishes') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalFinishedBy
+    : ('TemporalP.finishedBy' | 'finishedBy') LPAREN genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalBetween
+    : 'TemporalP.between' LPAREN traversalTemporalArgument COMMA traversalTemporalArgument COMMA genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalGeneralized
+    : ('TemporalP.generalized' | 'generalized') LPAREN genericLiteralArgument (COMMA genericLiteralArgument)? RPAREN
+    ;
+
+traversalPredicate_temporalAnyGeneralized
+    : ('TemporalP.anyGeneralized' | 'anyGeneralized') LPAREN genericLiteralArgument (COMMA genericLiteralArgument)? RPAREN
+    ;
+
+traversalPredicate_temporalNotGeneralized
+    : ('TemporalP.notGeneralized' | 'notGeneralized') LPAREN genericLiteralArgument (COMMA genericLiteralArgument)? RPAREN
+    ;
+
+traversalPredicate_temporalNotAnyGeneralized
+    : ('TemporalP.notAnyGeneralized' | 'notAnyGeneralized') LPAREN genericLiteralArgument (COMMA genericLiteralArgument)? RPAREN
+    ;
+
+traversalPredicate_temporalAny
+    : 'TemporalP.any' LPAREN traversalTemporalArgument COMMA genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalAll
+    : 'TemporalP.all' LPAREN traversalTemporalArgument COMMA genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalNot
+    : 'TemporalP.not' LPAREN traversalTemporalArgument COMMA genericLiteralArgument RPAREN
+    ;
+
+traversalPredicate_temporalNotAny
+    : ('TemporalP.notAny' | 'notAny') LPAREN traversalTemporalArgument COMMA genericLiteralArgument RPAREN
+    ;
+
 traversalTerminalMethod_explain
     : 'explain' LPAREN RPAREN
     ;
@@ -1293,6 +1620,9 @@ withOptionKeys
     | connectedComponentConstants
     | pageRankConstants
     | peerPressureConstants
+    | temporalPageRankConstants
+    | temporalShortestPathConstants
+    | temporalOptionsKeys
     | ioOptionsKeys
     | withOptionsConstants_tokens
     | withOptionsConstants_indexer
@@ -1334,6 +1664,7 @@ withOptionsValues
     | withOptionsConstants_all
     | withOptionsConstants_list
     | withOptionsConstants_map
+    | temporalOptionsValues
     ;
 
 ioOptionsKeys
@@ -1487,6 +1818,35 @@ ioOptionsStringConstant
     : 'IO'
     ;
 
+temporalPageRankConstants
+    : 'TemporalPageRank.alpha'
+    | 'TemporalPageRank.beta'
+    | 'TemporalPageRank.propertyName'
+    | 'TemporalPageRank.normalize'
+    | 'TemporalPageRank.bucketMillis'
+    ;
+
+temporalShortestPathConstants
+    : 'TemporalShortestPath.target' | 'TemporalShortestPathVertexProgram.TARGET'
+    | 'TemporalShortestPath.initialTime' | 'TemporalShortestPathVertexProgram.INITIAL_TIME'
+    | 'TemporalShortestPath.targetVertexFilter' | 'TemporalShortestPathVertexProgram.TARGET_VERTEX_FILTER'
+    | 'TemporalShortestPath.edgeTraversal' | 'TemporalShortestPathVertexProgram.EDGE_TRAVERSAL'
+    | 'TemporalShortestPath.edges'
+    | 'TemporalShortestPath.maxDistance' | 'TemporalShortestPathVertexProgram.MAX_DISTANCE'
+    | 'TemporalShortestPath.includeEdges' | 'TemporalShortestPathVertexProgram.INCLUDE_EDGES'
+    ;
+
+temporalOptionsKeys
+    : 'TemporalOptions.quantifier' | 'Temporal.quantifier'
+    | 'TemporalOptions.ANY' | 'TemporalOptions.any' | 'Temporal.ANY'
+    | 'TemporalOptions.ALL' | 'TemporalOptions.all' | 'Temporal.ALL'
+    ;
+
+temporalOptionsValues
+    : 'TemporalOptions.ANY' | 'TemporalOptions.any' | 'Temporal.ANY'
+    | 'TemporalOptions.ALL' | 'TemporalOptions.all' | 'Temporal.ALL'
+    ;
+
 booleanArgument
     : booleanLiteral
     | variable
@@ -1608,6 +1968,31 @@ traversalDTArgument
     | variable
     ;
 
+traversalDropModeArgument
+    : traversalDropMode
+    | variable
+    ;
+
+traversalLifetimeModeArgument
+    : traversalLifetimeMode
+    | variable
+    ;
+
+traversalTemporalPathTargetArgument
+    : traversalTemporalPathTarget
+    | variable
+    ;
+
+traversalTemporalArgument
+    : traversalTemporal
+    | variable
+    ;
+
+traversalTemporalQuantifierArgument
+    : traversalTemporalQuantifier
+    | variable
+    ;
+
 traversalStrategyList
     : traversalStrategyExpr?
     ;
@@ -1673,6 +2058,15 @@ genericLiteral
     | traversalMerge
     | traversalPick
     | traversalDT
+    | traversalDropMode
+    | traversalLifetimeMode
+    | traversalTemporalPathTarget
+    | traversalTemporal
+    | traversalTemporalQuantifier
+    | temporalLifetimeLiteral
+    | temporalIntervalLiteral
+    | generalizedRelationLiteral
+    | generalizedIntervalRelationLiteral
     | structureVertex
     | genericLiteralCollection
     | genericLiteralRange
@@ -1729,6 +2123,62 @@ booleanLiteral
 dateLiteral
     : 'datetime' LPAREN stringArgument RPAREN
     | 'datetime' LPAREN RPAREN
+    ;
+
+temporalLifetimeLiteral
+    : 'Lifetime.UNBOUNDED'
+    | 'Lifetime.EMPTY'
+    | 'Lifetime.empty' LPAREN RPAREN
+    | 'Lifetime.from' LPAREN genericLiteralArgument RPAREN
+    | 'Lifetime.from' LPAREN genericLiteralArgument COMMA genericLiteralArgument RPAREN
+    | 'Lifetime.fromTemporalIntervals' LPAREN stringArgument RPAREN
+    ;
+
+temporalIntervalLiteral
+    : NEW ('Lifetime.Interval' | 'Interval') LPAREN genericLiteralArgument COMMA genericLiteralArgument RPAREN
+    ;
+
+generalizedRelationLiteral
+    : NEW 'GeneralizedRelation' LPAREN integerArgument COMMA integerArgument (COMMA integerArgument)+ RPAREN
+    | 'GeneralizedRelation.of' LPAREN integerArgument (COMMA integerArgument)+ RPAREN
+    | 'GeneralizedRelation.identity' LPAREN integerArgument RPAREN
+    | 'GeneralizedRelation.POINT_BEFORE'
+    | 'GeneralizedRelation.POINT_BEGINS'
+    | 'GeneralizedRelation.POINT_DURING'
+    | 'GeneralizedRelation.POINT_ENDS'
+    | 'GeneralizedRelation.POINT_AFTER'
+    | 'GeneralizedRelation.INTERVAL_BEFORE'
+    | 'GeneralizedRelation.INTERVAL_ENDED_BY'
+    | 'GeneralizedRelation.INTERVAL_CONTAINS'
+    | 'GeneralizedRelation.INTERVAL_BEGUN_BY'
+    | 'GeneralizedRelation.INTERVAL_AFTER'
+    | 'GeneralizedRelation.ALLEN_PRECEDES'
+    | 'GeneralizedRelation.ALLEN_MEETS'
+    | 'GeneralizedRelation.ALLEN_OVERLAPS'
+    | 'GeneralizedRelation.ALLEN_FINISHED_BY'
+    | 'GeneralizedRelation.ALLEN_CONTAINS'
+    | 'GeneralizedRelation.ALLEN_STARTS'
+    | 'GeneralizedRelation.ALLEN_EQUALS'
+    | 'GeneralizedRelation.ALLEN_STARTED_BY'
+    | 'GeneralizedRelation.ALLEN_DURING'
+    | 'GeneralizedRelation.ALLEN_FINISHES'
+    | 'GeneralizedRelation.ALLEN_OVERLAPPED_BY'
+    | 'GeneralizedRelation.ALLEN_MET_BY'
+    | 'GeneralizedRelation.ALLEN_SUCCEEDS'
+    ;
+
+generalizedIntervalRelationLiteral
+    : NEW 'GeneralizedIntervalRelation' LPAREN genericLiteralArgument COMMA genericLiteralArgument RPAREN
+    | 'GeneralizedIntervalRelation.empty' LPAREN integerArgument COMMA integerArgument RPAREN
+    | 'GeneralizedIntervalRelation.universal' LPAREN integerArgument COMMA integerArgument RPAREN
+    | 'GeneralizedIntervalRelation.singleton' LPAREN genericLiteralArgument RPAREN
+    | 'GeneralizedIntervalRelation.ALLEN_ALL'
+    | 'GeneralizedIntervalRelation.ALLEN_EMPTY'
+    | 'GeneralizedIntervalRelation.ALLEN_INTERSECTS'
+    | 'GeneralizedIntervalRelation.ALLEN_PRECEDES_OR_MEETS'
+    | 'GeneralizedIntervalRelation.ALLEN_SUCCEEDS_OR_MET_BY'
+    | 'GeneralizedIntervalRelation.ALLEN_ENCLOSED_BY'
+    | 'GeneralizedIntervalRelation.ALLEN_ENCLOSES'
     ;
 
 nullLiteral

@@ -32,8 +32,8 @@ exports.toLong = function toLong(value) {
 };
 
 const Long = (exports.Long = function Long(value) {
-  if (typeof value !== 'string' && typeof value !== 'number') {
-    throw new TypeError('The value must be a string or a number');
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+    throw new TypeError('The value must be a string, a number, or a bigint');
   }
   this.value = value.toString();
 });

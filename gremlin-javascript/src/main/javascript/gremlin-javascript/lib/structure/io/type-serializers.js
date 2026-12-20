@@ -71,6 +71,14 @@ class NumberSerializer extends TypeSerializer {
 
   deserialize(obj) {
     const val = obj[valueKey];
+    if (
+      this.reader &&
+      this.reader._options &&
+      this.reader._options.deserializeLongAsBigInt &&
+      obj[typeKey] === 'g:Int64'
+    ) {
+      return BigInt(val);
+    }
     if (val === 'NaN') {
       return NaN;
     } else if (val === 'Infinity') {
@@ -88,14 +96,49 @@ class NumberSerializer extends TypeSerializer {
 
 class DateSerializer extends TypeSerializer {
   serialize(item) {
+    let val;
+    if (typeof item._rawEpochMillis === 'bigint') {
+      const big = item._rawEpochMillis;
+      if (big >= BigInt(Number.MIN_SAFE_INTEGER) && big <= BigInt(Number.MAX_SAFE_INTEGER)) {
+        val = Number(big);
+      } else if (typeof JSON.rawJSON === 'function') {
+        val = JSON.rawJSON(big.toString());
+      } else {
+        val = big.toString();
+      }
+    } else {
+      val = item.getTime();
+    }
     return {
       [typeKey]: 'g:Date',
-      [valueKey]: item.getTime(),
+      [valueKey]: val,
     };
   }
 
   deserialize(obj) {
-    return new Date(obj[valueKey]);
+    const raw = obj[valueKey];
+    if (typeof raw === 'bigint' || typeof raw === 'string') {
+      const ms = BigInt(raw);
+      if (ms < -8640000000000000n || ms > 8640000000000000n) {
+        const d = new Date(ms < 0n ? -8640000000000000 : 8640000000000000);
+        Object.defineProperty(d, '_rawEpochMillis', { value: ms, enumerable: false });
+        return d;
+      }
+      return new Date(Number(ms));
+    }
+    const num = Number(raw);
+    if (num < -8640000000000000 || num > 8640000000000000) {
+      const d = new Date(num < 0 ? -8640000000000000 : 8640000000000000);
+      if (Number.isFinite(num)) {
+        const big = BigInt(Math.trunc(num));
+        const minI64 = -9223372036854775808n;
+        const maxI64 = 9223372036854775807n;
+        const bounded = big < minI64 ? minI64 : big > maxI64 ? maxI64 : big;
+        Object.defineProperty(d, '_rawEpochMillis', { value: bounded, enumerable: false });
+      }
+      return d;
+    }
+    return new Date(num);
   }
 
   canBeUsedFor(value) {
@@ -105,14 +148,29 @@ class DateSerializer extends TypeSerializer {
 
 class LongSerializer extends TypeSerializer {
   serialize(item) {
+    const big = typeof item === 'bigint' ? item : BigInt(item.value);
+    let val;
+    if (big >= BigInt(Number.MIN_SAFE_INTEGER) && big <= BigInt(Number.MAX_SAFE_INTEGER)) {
+      val = Number(big);
+    } else if (typeof JSON.rawJSON === 'function') {
+      val = JSON.rawJSON(big.toString());
+    } else {
+      val = big.toString();
+    }
     return {
       [typeKey]: 'g:Int64',
-      [valueKey]: item.value,
+      [valueKey]: val,
     };
   }
 
   canBeUsedFor(value) {
-    return value instanceof utils.Long;
+    if (value instanceof utils.Long) {
+      return true;
+    }
+    if (typeof value === 'bigint') {
+      return value >= -9223372036854775808n && value <= 9223372036854775807n;
+    }
+    return false;
   }
 }
 
@@ -476,14 +534,142 @@ class SetSerializer extends ArraySerializer {
   }
 }
 
+class TemporalPSerializer extends TypeSerializer {
+  serialize(item) {
+    const { predicateName, args } = item.toWireParts();
+    const val = args.length === 1 ? this.writer.adaptObject(args[0]) : this.writer.adaptObject(args);
+    return {
+      [typeKey]: 'g:TemporalP',
+      [valueKey]: {
+        predicate: predicateName,
+        value: val,
+      },
+    };
+  }
+
+  deserialize(obj) {
+    const valObj = obj[valueKey];
+    const pred = valObj.predicate;
+    const val = this.reader.read(valObj.value);
+    if (
+      (pred === 'any' ||
+        pred === 'all' ||
+        pred === 'not' ||
+        pred === 'notAny' ||
+        pred === 'generalized' ||
+        pred === 'allGeneralized' ||
+        pred === 'anyGeneralized' ||
+        pred === 'notGeneralized' ||
+        pred === 'notAnyGeneralized') &&
+      Array.isArray(val)
+    ) {
+      return t.TemporalP.fromWireParts(pred, val);
+    }
+    return t.TemporalP.fromWireParts(pred, [val]);
+  }
+
+  canBeUsedFor(value) {
+    return value instanceof t.TemporalP;
+  }
+}
+
+class LifetimeSerializer extends TypeSerializer {
+  serialize(item) {
+    return {
+      [typeKey]: 'g:Lifetime',
+      [valueKey]: item.toTemporalIntervalsString(),
+    };
+  }
+
+  deserialize(obj) {
+    return t.Lifetime.fromTemporalIntervals(obj[valueKey]);
+  }
+
+  canBeUsedFor(value) {
+    return value instanceof t.Lifetime;
+  }
+}
+
+class IntervalSerializer extends TypeSerializer {
+  serialize(item) {
+    return {
+      [typeKey]: 'g:Interval',
+      [valueKey]: item.toGraphSONString(),
+    };
+  }
+
+  deserialize(obj) {
+    return t.Interval.fromGraphSONString(obj[valueKey]);
+  }
+
+  canBeUsedFor(value) {
+    return value instanceof t.Interval;
+  }
+}
+
+class GeneralizedRelationSerializer extends TypeSerializer {
+  serialize(item) {
+    return {
+      [typeKey]: 'g:GeneralizedRelation',
+      [valueKey]: item.toGraphSONString(),
+    };
+  }
+
+  deserialize(obj) {
+    return t.GeneralizedRelation.fromGraphSONString(obj[valueKey]);
+  }
+
+  canBeUsedFor(value) {
+    return value instanceof t.GeneralizedRelation;
+  }
+}
+
+class GeneralizedIntervalRelationSerializer extends TypeSerializer {
+  serialize(item) {
+    return {
+      [typeKey]: 'g:GeneralizedIntervalRelation',
+      [valueKey]: item.toGraphSONString(),
+    };
+  }
+
+  deserialize(obj) {
+    return t.GeneralizedIntervalRelation.fromGraphSONString(obj[valueKey]);
+  }
+
+  canBeUsedFor(value) {
+    return value instanceof t.GeneralizedIntervalRelation;
+  }
+}
+
+function makeEnumDeserializer(enumObj) {
+  return class extends TypeSerializer {
+    deserialize(obj) {
+      const name = obj[valueKey];
+      return enumObj[name] || enumObj[String(name).toLowerCase()];
+    }
+  };
+}
+
+const LifetimeModeSerializer = makeEnumDeserializer(t.lifetimeMode);
+const DropModeSerializer = makeEnumDeserializer(t.dropMode);
+const TemporalPathTargetSerializer = makeEnumDeserializer(t.temporalPathTarget);
+const TemporalSerializer = makeEnumDeserializer(t.temporal);
+const TemporalQuantifierSerializer = makeEnumDeserializer(t.temporalQuantifier);
+
 module.exports = {
   BulkSetSerializer,
   BytecodeSerializer,
   DateSerializer,
   DirectionSerializer,
+  DropModeSerializer,
   EdgeSerializer,
   EnumSerializer,
+  GeneralizedIntervalRelationSerializer,
+  GeneralizedRelationSerializer,
+  IntervalSerializer,
   LambdaSerializer,
+  LifetimeModeSerializer,
+  LifetimeSerializer,
   ListSerializer,
   LongSerializer,
   MapSerializer,
@@ -492,6 +678,10 @@ module.exports = {
   PathSerializer,
   PropertySerializer,
   PSerializer,
+  TemporalPathTargetSerializer,
+  TemporalPSerializer,
+  TemporalQuantifierSerializer,
+  TemporalSerializer,
   TextPSerializer,
   SetSerializer,
   TSerializer,

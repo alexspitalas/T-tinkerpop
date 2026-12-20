@@ -65,6 +65,7 @@ import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.Path
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.CountStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.ProductiveByStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.RepeatUnrollStrategy;
+import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalAlgebraicOptimizationStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphStepStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.optimization.TemporalGraphViewStrategy;
 import org.apache.tinkerpop.gremlin.process.traversal.strategy.verification.ComputerVerificationStrategy;
@@ -228,6 +229,7 @@ abstract class GraphSONModule extends TinkerPopJacksonModule {
                             PathProcessorStrategy.class,
                             PathRetractionStrategy.class,
                             RepeatUnrollStrategy.class,
+                            TemporalAlgebraicOptimizationStrategy.class,
                             TemporalGraphViewStrategy.class,
                             TemporalGraphStepStrategy.class,
                             ComputerVerificationStrategy.class,
@@ -386,6 +388,7 @@ abstract class GraphSONModule extends TinkerPopJacksonModule {
                     PathProcessorStrategy.class,
                     PathRetractionStrategy.class,
                     RepeatUnrollStrategy.class,
+                    TemporalAlgebraicOptimizationStrategy.class,
                     TemporalGraphViewStrategy.class,
                     TemporalGraphStepStrategy.class,
                     ComputerVerificationStrategy.class,
@@ -509,6 +512,7 @@ abstract class GraphSONModule extends TinkerPopJacksonModule {
                             PathProcessorStrategy.class,
                             PathRetractionStrategy.class,
                             RepeatUnrollStrategy.class,
+                            TemporalAlgebraicOptimizationStrategy.class,
                             TemporalGraphViewStrategy.class,
                             TemporalGraphStepStrategy.class,
                             ComputerVerificationStrategy.class,
@@ -653,6 +657,7 @@ abstract class GraphSONModule extends TinkerPopJacksonModule {
                     PathProcessorStrategy.class,
                     PathRetractionStrategy.class,
                     RepeatUnrollStrategy.class,
+                    TemporalAlgebraicOptimizationStrategy.class,
                     TemporalGraphViewStrategy.class,
                     TemporalGraphStepStrategy.class,
                     ComputerVerificationStrategy.class,

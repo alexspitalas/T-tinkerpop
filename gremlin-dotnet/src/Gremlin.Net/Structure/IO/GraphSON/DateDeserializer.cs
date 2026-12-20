@@ -27,12 +27,17 @@ namespace Gremlin.Net.Structure.IO.GraphSON
 {
     internal class DateDeserializer : IGraphSONDeserializer
     {
-        private static readonly DateTimeOffset UnixStart = new DateTimeOffset(1970, 1, 1, 0, 0, 0, 0, TimeSpan.Zero);
+        private const long MinDateTimeOffsetMillis = -62135596800000L;
+        private const long MaxDateTimeOffsetMillis = 253402300799999L;
 
         public dynamic Objectify(JsonElement graphsonObject, GraphSONReader reader)
         {
             var milliseconds = graphsonObject.GetInt64();
-            return UnixStart.AddTicks(TimeSpan.TicksPerMillisecond * milliseconds);
+            if (milliseconds < MinDateTimeOffsetMillis)
+                return DateTimeOffset.MinValue;
+            if (milliseconds > MaxDateTimeOffsetMillis)
+                return DateTimeOffset.MaxValue;
+            return DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
         }
     }
 }
