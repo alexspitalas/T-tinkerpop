@@ -272,7 +272,7 @@ public final class TemporalAlgebraicOptimizationStrategy
             for (int k = 1; k < run.size(); k++) {
                 traversal.removeStep(run.get(k));
             }
-            shortCircuitLeadingGraphStep(noneStep);
+            shortCircuitLeadingGraphStep(traversal, noneStep);
             return;
         }
 
@@ -312,7 +312,7 @@ public final class TemporalAlgebraicOptimizationStrategy
                                 for (final Step<?, ?> s : active) {
                                     if (s != null && s != sA) traversal.removeStep(s);
                                 }
-                                shortCircuitLeadingGraphStep(noneStep);
+                                shortCircuitLeadingGraphStep(traversal, noneStep);
                                 return;
                             }
                             final HasStep<?> fused = new HasStep<>(traversal,
@@ -333,18 +333,26 @@ public final class TemporalAlgebraicOptimizationStrategy
 
     /**
      * When a provably unsatisfiable {@link NoneStep} is preceded solely by side-effect-free filter steps
-     * back to a start {@link GraphStep}, marks the {@link GraphStep} as empty ({@code ids = null}) so the
-     * storage provider skips scanning elements entirely in O(1) time.
+     * back to a start {@link GraphStep}, replaces the start {@link GraphStep} (and intermediate pure filters)
+     * with an empty {@link InjectStep} so every storage provider skips scanning elements entirely in O(1) time
+     * without relying on nullable {@code GraphStep.getIds()}.
      */
-    private static void shortCircuitLeadingGraphStep(final Step<?, ?> noneStep) {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void shortCircuitLeadingGraphStep(final Traversal.Admin<?, ?> traversal, final Step<?, ?> noneStep) {
+        final List<Step<?, ?>> removableFilters = new ArrayList<>();
         Step<?, ?> prev = noneStep.getPreviousStep();
         while (prev instanceof FilterStep) {
+            removableFilters.add(prev);
             prev = prev.getPreviousStep();
         }
         if (prev instanceof GraphStep && ((GraphStep<?, ?>) prev).isStartStep()) {
-            final GraphStep<?, ?> gs = (GraphStep<?, ?>) prev;
-            gs.clearIds();
-            gs.addIds(Collections.emptyList());
+            final InjectStep<?> emptyStart = new InjectStep<>(traversal);
+            TraversalHelper.copyLabels(prev, emptyStart, false);
+            for (final Step<?, ?> f : removableFilters) {
+                TraversalHelper.copyLabels(f, noneStep, false);
+                traversal.removeStep(f);
+            }
+            TraversalHelper.replaceStep((Step) prev, (Step) emptyStart, traversal);
         }
     }
 
