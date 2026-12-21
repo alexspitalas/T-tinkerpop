@@ -309,12 +309,29 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
         if (this.temporalCostBased && best.estimatedCandidates < Integer.MAX_VALUE - 1) {
             final int totalElements = Vertex.class.isAssignableFrom(indexedClass)
                     ? graph.getVerticesCount() : graph.getEdgesCount();
-            if (totalElements > 0 && best.estimatedCandidates * this.temporalCostRatio >= totalElements) {
-                return null;
+            if (totalElements > 0) {
+                final double effectiveRatio = computeEffectiveCostRatio(this.temporalCostRatio, totalElements);
+                if (best.estimatedCandidates * effectiveRatio >= totalElements) {
+                    return null;
+                }
             }
         }
 
         return best;
+    }
+
+    /**
+     * Adjusts the base probe-to-scan cost ratio for DRAM-resident pointer-chasing amplification once the
+     * graph exceeds the L3-cache threshold ({@code 2^21} elements, ~2.1M): below {@code 2^21}, returns
+     * {@code baseRatio} unchanged; above {@code 2^21}, scales linearly with excess tree depth
+     * {@code (log2(N) - 21)}.
+     */
+    public static double computeEffectiveCostRatio(final double baseRatio, final int totalElements) {
+        if (totalElements <= (1 << 21)) {
+            return baseRatio;
+        }
+        final double excessDepth = (Math.log(totalElements) / Math.log(2.0d)) - 21.0d;
+        return baseRatio * (1.0d + 0.35d * excessDepth);
     }
 
     private Lifetime findNextTemporalViewWindow() {

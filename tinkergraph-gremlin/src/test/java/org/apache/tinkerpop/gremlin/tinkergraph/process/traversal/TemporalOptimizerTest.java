@@ -296,4 +296,18 @@ public class TemporalOptimizerTest {
             txGraph.close();
         }
     }
+
+    @Test
+    public void shouldScaleEffectiveCostRatioAboveL3ThresholdForDramResidentTrees() {
+        final double base = 1.33d;
+        // Below or at 2^21 (~2.1M elements), L3-calibrated ratio is unchanged
+        assertEquals(base, TinkerGraphStep.computeEffectiveCostRatio(base, 500_000), 1e-9);
+        assertEquals(base, TinkerGraphStep.computeEffectiveCostRatio(base, 1 << 21), 1e-9);
+        // At 21.14M edges (LDBC SF1), DRAM pointer-chasing penalty raises effective ratio (~2.88),
+        // causing 39.4% selectivity (8.32M candidates) to route to SCAN while 0.20% stays INDEX
+        final double sf1Ratio = TinkerGraphStep.computeEffectiveCostRatio(base, 21_140_212);
+        assertTrue("Expected SF1 effective cost ratio > 2.8, got " + sf1Ratio, sf1Ratio > 2.8d && sf1Ratio < 3.0d);
+        assertTrue("39.4% selectivity must exceed scan threshold", 8_320_000 * sf1Ratio >= 21_140_212);
+        assertTrue("0.20% selectivity must remain indexed", 41_700 * sf1Ratio < 21_140_212);
+    }
 }

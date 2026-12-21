@@ -83,6 +83,29 @@ public class ExternalTemporalRangeIndexStrategyTest {
         assertTrue(secondContainers.get(0).getPredicate() instanceof TemporalP);
     }
 
+    @Test
+    public void shouldSkipBoundingBoxPushdownWhenSpanExceedsMaxQuerySpanSafeguard() {
+        final Lifetime narrow = Lifetime.from(1_000L, 1_500L);
+        final Lifetime broad = Lifetime.from(1_000L, 100_000L);
+
+        final TraversalStrategies guarded = new DefaultTraversalStrategies();
+        guarded.addStrategies(
+                TemporalAlgebraicOptimizationStrategy.instance(),
+                ExternalTemporalRangeIndexStrategy.build().maxQuerySpanMillis(10_000L).create());
+
+        final Traversal.Admin<?, ?> tNarrow = EmptyGraph.instance().traversal().E()
+                .temporalDuring(narrow).with(Temporal.ANY).asAdmin();
+        tNarrow.setStrategies(guarded);
+        tNarrow.applyStrategies();
+        assertEquals(1, TraversalHelper.getStepsOfClass(HasStep.class, tNarrow).size());
+
+        final Traversal.Admin<?, ?> tBroad = EmptyGraph.instance().traversal().E()
+                .temporalDuring(broad).with(Temporal.ANY).asAdmin();
+        tBroad.setStrategies(guarded);
+        tBroad.applyStrategies();
+        assertEquals(0, TraversalHelper.getStepsOfClass(HasStep.class, tBroad).size());
+    }
+
     private static void applyStrategies(final Traversal.Admin<?, ?> traversal) {
         final TraversalStrategies strategies = new DefaultTraversalStrategies();
         strategies.addStrategies(

@@ -74,6 +74,7 @@ public final class ExternalTemporalRangeIndexStrategy
     private final boolean forVertices;
     private final boolean forEdges;
     private final boolean useDateValues;
+    private final long maxQuerySpanMillis;
 
     private ExternalTemporalRangeIndexStrategy(final Builder builder) {
         this.startProperty = builder.startProperty;
@@ -81,6 +82,7 @@ public final class ExternalTemporalRangeIndexStrategy
         this.forVertices = builder.forVertices;
         this.forEdges = builder.forEdges;
         this.useDateValues = builder.useDateValues;
+        this.maxQuerySpanMillis = builder.maxQuerySpanMillis;
     }
 
     public static Builder build() {
@@ -93,6 +95,10 @@ public final class ExternalTemporalRangeIndexStrategy
 
     public String getEndProperty() {
         return endProperty;
+    }
+
+    public long getMaxQuerySpanMillis() {
+        return maxQuerySpanMillis;
     }
 
     @Override
@@ -208,6 +214,9 @@ public final class ExternalTemporalRangeIndexStrategy
             case starts:
             case finishes:
             case eq:
+                if (exceedsMaxQuerySpan(tMinStart, tMaxEnd)) {
+                    return Collections.emptyList();
+                }
                 if (quantifier == Temporal.Quantifier.ALL) {
                     out.add(new HasContainer(startProperty, P.gte(toPropValue(tMinStart))));
                     out.add(new HasContainer(endProperty, P.lte(toPropValue(tMaxEnd))));
@@ -218,6 +227,9 @@ public final class ExternalTemporalRangeIndexStrategy
                 break;
             case overlaps:
             case overlappedBy:
+                if (exceedsMaxQuerySpan(tMinStart, tMaxEnd)) {
+                    return Collections.emptyList();
+                }
                 out.add(new HasContainer(startProperty, P.lt(toPropValue(tMaxEnd))));
                 out.add(new HasContainer(endProperty, P.gt(toPropValue(tMinStart))));
                 break;
@@ -282,6 +294,10 @@ public final class ExternalTemporalRangeIndexStrategy
         if (tMinStart == Long.MIN_VALUE || tMaxEnd == Long.MAX_VALUE) {
             return Collections.emptyList();
         }
+        // Guard two-sided bounding-box pushdown against broad query spans that cause external-index pagination cliffs.
+        if (high[1] != 0 && high[0] <= 2 && low[0] != 4 && low[1] >= 2 && exceedsMaxQuerySpan(tMinStart, tMaxEnd)) {
+            return Collections.emptyList();
+        }
         final List<HasContainer> out = new ArrayList<>(2);
         // Zone indices for proper target [qS, qE): 0=(-inf,qS), 1={qS}, 2=(qS,qE), 3={qE}, 4=(qE,+inf).
         if (high[1] == 0) {
@@ -315,6 +331,14 @@ public final class ExternalTemporalRangeIndexStrategy
         return out;
     }
 
+    private boolean exceedsMaxQuerySpan(final long startMillis, final long endMillis) {
+        if (maxQuerySpanMillis == Long.MAX_VALUE || endMillis <= startMillis) {
+            return false;
+        }
+        final long span = endMillis - startMillis;
+        return span < 0L || span > maxQuerySpanMillis;
+    }
+
     private Object toPropValue(final long millis) {
         return useDateValues ? new Date(millis) : millis;
     }
@@ -339,6 +363,7 @@ public final class ExternalTemporalRangeIndexStrategy
         private boolean forVertices = true;
         private boolean forEdges = true;
         private boolean useDateValues = true;
+        private long maxQuerySpanMillis = Long.MAX_VALUE;
 
         private Builder() {}
 
@@ -364,6 +389,18 @@ public final class ExternalTemporalRangeIndexStrategy
 
         public Builder useDateValues(final boolean useDateValues) {
             this.useDateValues = useDateValues;
+            return this;
+        }
+
+        /**
+         * Optional bounding-box query span threshold (in milliseconds) above which two-sided range
+         * pre-filters are skipped so broad scans avoid external-index deep-pagination cliffs.
+         */
+        public Builder maxQuerySpanMillis(final long maxQuerySpanMillis) {
+            if (maxQuerySpanMillis <= 0L) {
+                throw new IllegalArgumentException("maxQuerySpanMillis must be > 0");
+            }
+            this.maxQuerySpanMillis = maxQuerySpanMillis;
             return this;
         }
 
