@@ -55,6 +55,7 @@ public final class AtTimeStep<S> extends FilterStep<S> {
 
     private final Date instant;
     private final Lifetime pointWindow;
+    private transient boolean preFilteredByGraphStep = false;
 
     public AtTimeStep(final Traversal.Admin traversal, final Object instant) {
         super(traversal);
@@ -62,6 +63,14 @@ public final class AtTimeStep<S> extends FilterStep<S> {
             throw new IllegalArgumentException("Temporal instant cannot be null");
         this.instant = Lifetime.toTemporalDate(instant);
         this.pointWindow = Lifetime.from(this.instant, this.instant);
+    }
+
+    public Lifetime getPointWindow() {
+        return pointWindow;
+    }
+
+    public void setPreFilteredByGraphStep(final boolean preFilteredByGraphStep) {
+        this.preFilteredByGraphStep = preFilteredByGraphStep;
     }
 
     @Override
@@ -85,7 +94,8 @@ public final class AtTimeStep<S> extends FilterStep<S> {
         } else {
             newContext = pointWindow;
         }
-        if (!LifetimeHelper.isAliveDuring(baseElement, newContext))
+        if (!(this.preFilteredByGraphStep && element == unwrappedTemporal)
+                && !LifetimeHelper.isAliveDuring(baseElement, newContext))
             return false;
 
         // Avoid allocating decorator wrappers when feeding directly into a terminal CountGlobalStep.
@@ -126,6 +136,8 @@ public final class AtTimeStep<S> extends FilterStep<S> {
     @Override
     @SuppressWarnings("CloneDoesntDeclareCloneNotSupportedException")
     public AtTimeStep<S> clone() {
-        return (AtTimeStep<S>) super.clone();
+        final AtTimeStep<S> clone = (AtTimeStep<S>) super.clone();
+        clone.preFilteredByGraphStep = false;
+        return clone;
     }
 }

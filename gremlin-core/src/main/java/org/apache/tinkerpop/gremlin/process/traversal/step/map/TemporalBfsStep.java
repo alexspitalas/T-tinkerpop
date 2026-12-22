@@ -77,10 +77,11 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
         final Queue<Vertex> queue = new ArrayDeque<>();
         final Set<Object> inQueue = new HashSet<>();
         
-        gamma.put(source.id(), this.initialTime);
-        causalTime.put(source.id(), this.initialTime);
+        final Object sourceId = source.id();
+        gamma.put(sourceId, this.initialTime);
+        causalTime.put(sourceId, this.initialTime);
         queue.add(source);
-        inQueue.add(source.id());
+        inQueue.add(sourceId);
         
         final Set<Vertex> reachable = new LinkedHashSet<>();
 
@@ -126,26 +127,30 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                             Vertex nextVertex = direction == Direction.OUT ? e.inVertex() : (direction == Direction.IN ? e.outVertex() : (u.equals(e.outVertex()) ? e.inVertex() : e.outVertex()));
                             Object nextId = nextVertex.id();
 
+                            final boolean isNotSource = !nextId.equals(sourceId);
                             if (target == TemporalPathTarget.EARLIEST_ARRIVAL) {
-                                if (!gamma.containsKey(nextId) || bestEnd < gamma.get(nextId)) {
+                                final Long prevGamma = gamma.get(nextId);
+                                if (prevGamma == null || bestEnd < prevGamma) {
                                     gamma.put(nextId, bestEnd);
                                     causalTime.put(nextId, bestEnd);
                                     if (inQueue.add(nextId)) {
                                         queue.add(nextVertex);
                                     }
-                                    if (!nextVertex.equals(source)) reachable.add(nextVertex);
+                                    if (isNotSource) reachable.add(nextVertex);
                                 }
                             } else if (target == TemporalPathTarget.EARLIEST_DEPARTURE) {
-                                if (!gamma.containsKey(nextId) || bestStart < gamma.get(nextId)) {
+                                final Long prevGamma = gamma.get(nextId);
+                                if (prevGamma == null || bestStart < prevGamma) {
                                     gamma.put(nextId, bestStart);
-                                    if (!nextVertex.equals(source)) reachable.add(nextVertex);
+                                    if (isNotSource) reachable.add(nextVertex);
                                 }
-                                if (!causalTime.containsKey(nextId) || bestEnd < causalTime.get(nextId)) {
+                                final Long prevCausal = causalTime.get(nextId);
+                                if (prevCausal == null || bestEnd < prevCausal) {
                                     causalTime.put(nextId, bestEnd);
                                     if (inQueue.add(nextId)) {
                                         queue.add(nextVertex);
                                     }
-                                    if (!nextVertex.equals(source)) reachable.add(nextVertex);
+                                    if (isNotSource) reachable.add(nextVertex);
                                 }
                             }
                         }
@@ -190,26 +195,30 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                             Vertex nextVertex = direction == Direction.OUT ? e.inVertex() : (direction == Direction.IN ? e.outVertex() : (u.equals(e.outVertex()) ? e.inVertex() : e.outVertex()));
                             Object nextId = nextVertex.id();
 
+                            final boolean isNotSource = !nextId.equals(sourceId);
                             if (target == TemporalPathTarget.LATEST_DEPARTURE) {
-                                if (!gamma.containsKey(nextId) || bestStart > gamma.get(nextId)) {
+                                final Long prevGamma = gamma.get(nextId);
+                                if (prevGamma == null || bestStart > prevGamma) {
                                     gamma.put(nextId, bestStart);
                                     causalTime.put(nextId, bestStart);
                                     if (inQueue.add(nextId)) {
                                         queue.add(nextVertex);
                                     }
-                                    if (!nextVertex.equals(source)) reachable.add(nextVertex);
+                                    if (isNotSource) reachable.add(nextVertex);
                                 }
                             } else if (target == TemporalPathTarget.LATEST_ARRIVAL) {
-                                if (!gamma.containsKey(nextId) || bestEnd > gamma.get(nextId)) {
+                                final Long prevGamma = gamma.get(nextId);
+                                if (prevGamma == null || bestEnd > prevGamma) {
                                     gamma.put(nextId, bestEnd);
-                                    if (!nextVertex.equals(source)) reachable.add(nextVertex);
+                                    if (isNotSource) reachable.add(nextVertex);
                                 }
-                                if (!causalTime.containsKey(nextId) || bestStart > causalTime.get(nextId)) {
+                                final Long prevCausal = causalTime.get(nextId);
+                                if (prevCausal == null || bestStart > prevCausal) {
                                     causalTime.put(nextId, bestStart);
                                     if (inQueue.add(nextId)) {
                                         queue.add(nextVertex);
                                     }
-                                    if (!nextVertex.equals(source)) reachable.add(nextVertex);
+                                    if (isNotSource) reachable.add(nextVertex);
                                 }
                             }
                         }
@@ -316,11 +325,15 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                 }
                 final Vertex outV = e.outVertex();
                 final Vertex inV = e.inVertex();
-                final Lifetime edgeEff = resolveBatchedEdgeLifetime(e, outV, inV, vertexLtCache, contextWindow);
+                final Lifetime baseEdgeLt = Lifetime.getLifetimeFromProperties(e);
+                if (baseEdgeLt.isEmpty()) {
+                    continue;
+                }
+                final boolean isStatic = baseEdgeLt.isUnbounded();
+                final Lifetime edgeEff = resolveBatchedEdgeLifetime(baseEdgeLt, outV, inV, vertexLtCache, contextWindow);
                 if (edgeEff.isEmpty()) {
                     continue;
                 }
-                final boolean isStatic = LifetimeHelper.isStaticEdge(e);
 
                 if (this.direction == Direction.OUT) {
                     final Long curTime = batchTimes.get(outV.id());
@@ -346,15 +359,12 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
         }
     }
 
-    private static Lifetime resolveBatchedEdgeLifetime(final Edge edge,
+    private static Lifetime resolveBatchedEdgeLifetime(final Lifetime baseEdgeLt,
                                                        final Vertex outV,
                                                        final Vertex inV,
                                                        final Map<Object, Lifetime> vertexLtCache,
                                                        final Lifetime contextWindow) {
-        Lifetime effective = Lifetime.getLifetimeFromProperties(edge);
-        if (effective.isEmpty()) {
-            return effective;
-        }
+        Lifetime effective = baseEdgeLt;
         final Lifetime outLt = vertexLtCache.get(outV.id());
         if (outLt != null && !outLt.isUnbounded()) {
             effective = effective.intersection(outLt);
@@ -423,7 +433,8 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
         final boolean isNotSource = !nextId.equals(sourceId);
 
         if (target == TemporalPathTarget.EARLIEST_ARRIVAL) {
-            if (!gamma.containsKey(nextId) || bestEnd < gamma.get(nextId)) {
+            final Long prevGamma = gamma.get(nextId);
+            if (prevGamma == null || bestEnd < prevGamma) {
                 gamma.put(nextId, bestEnd);
                 causalTime.put(nextId, bestEnd);
                 if (inQueue.add(nextId)) {
@@ -432,11 +443,13 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                 if (isNotSource) reachable.add(nextVertex);
             }
         } else if (target == TemporalPathTarget.EARLIEST_DEPARTURE) {
-            if (!gamma.containsKey(nextId) || bestStart < gamma.get(nextId)) {
+            final Long prevGamma = gamma.get(nextId);
+            if (prevGamma == null || bestStart < prevGamma) {
                 gamma.put(nextId, bestStart);
                 if (isNotSource) reachable.add(nextVertex);
             }
-            if (!causalTime.containsKey(nextId) || bestEnd < causalTime.get(nextId)) {
+            final Long prevCausal = causalTime.get(nextId);
+            if (prevCausal == null || bestEnd < prevCausal) {
                 causalTime.put(nextId, bestEnd);
                 if (inQueue.add(nextId)) {
                     queue.add(nextVertex);
@@ -444,7 +457,8 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                 if (isNotSource) reachable.add(nextVertex);
             }
         } else if (target == TemporalPathTarget.LATEST_DEPARTURE) {
-            if (!gamma.containsKey(nextId) || bestStart > gamma.get(nextId)) {
+            final Long prevGamma = gamma.get(nextId);
+            if (prevGamma == null || bestStart > prevGamma) {
                 gamma.put(nextId, bestStart);
                 causalTime.put(nextId, bestStart);
                 if (inQueue.add(nextId)) {
@@ -453,11 +467,13 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
                 if (isNotSource) reachable.add(nextVertex);
             }
         } else if (target == TemporalPathTarget.LATEST_ARRIVAL) {
-            if (!gamma.containsKey(nextId) || bestEnd > gamma.get(nextId)) {
+            final Long prevGamma = gamma.get(nextId);
+            if (prevGamma == null || bestEnd > prevGamma) {
                 gamma.put(nextId, bestEnd);
                 if (isNotSource) reachable.add(nextVertex);
             }
-            if (!causalTime.containsKey(nextId) || bestStart > causalTime.get(nextId)) {
+            final Long prevCausal = causalTime.get(nextId);
+            if (prevCausal == null || bestStart > prevCausal) {
                 causalTime.put(nextId, bestStart);
                 if (inQueue.add(nextId)) {
                     queue.add(nextVertex);

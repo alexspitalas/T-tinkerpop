@@ -351,11 +351,14 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
             next = next.getNextStep();
         }
         if (next instanceof AtTimeStep) {
-            final java.util.Date instant = ((AtTimeStep<?>) next).getInstant();
-            return Lifetime.from(instant, instant);
+            final AtTimeStep<?> atStep = (AtTimeStep<?>) next;
+            atStep.setPreFilteredByGraphStep(true);
+            return atStep.getPointWindow();
         }
         if (next instanceof WindowStep) {
-            return ((WindowStep<?>) next).getWindow();
+            final WindowStep<?> winStep = (WindowStep<?>) next;
+            winStep.setPreFilteredByGraphStep(true);
+            return winStep.getWindow();
         }
         return null;
     }
@@ -445,7 +448,7 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
         }
     }
 
-    private boolean canStreamLazilyForEarlyLimit() {
+    private boolean canStreamLazily() {
         final AbstractTinkerGraph graph = (AbstractTinkerGraph) this.getTraversal().getGraph().get();
         if (graph.features().graph().supportsTransactions()) {
             return false;
@@ -455,13 +458,14 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
         if (TraversalHelper.hasStepOfAssignableClassRecursively(Mutating.class, root)) {
             return false;
         }
-        return TraversalHelper.hasStepOfClass(RangeGlobalStep.class, this.getTraversal());
+        return !TraversalHelper.hasStepOfAssignableClassRecursively(
+                org.apache.tinkerpop.gremlin.process.traversal.step.LambdaHolder.class, root);
     }
 
     private <E extends Element> Iterator<E> iteratorList(final Iterator<E> iterator, final Lifetime nextViewWindow) {
         final int allenSize = this.allenFilterSteps.size();
         final boolean hasHas = !this.hasContainers.isEmpty();
-        final boolean lazyLimit = canStreamLazilyForEarlyLimit();
+        final boolean lazyStream = canStreamLazily();
 
         // Hoist loop-invariant graph and target Lifetimes out of the full-scan loop.
         Temporal singleRel = null;
@@ -500,26 +504,32 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
             }
         }
 
-        if (lazyLimit) {
+        if (lazyStream) {
             final Temporal fSingleRel = singleRel;
             final Lifetime fSingleTarget = singleTarget;
             final Temporal.Quantifier fSingleQuant = singleQuant;
             final Temporal[] fMultiRels = multiRels;
             final Lifetime[] fMultiTargets = multiTargets;
             final Temporal.Quantifier[] fMultiQuants = multiQuants;
-            return new TinkerGraphIterator<>(new Iterator<E>() {
+            return new TinkerGraphIterator<>(new CloseableIterator<E>() {
                 private E nextElem;
                 private boolean prepared = false;
+                private boolean closed = false;
 
                 private void advance() {
                     nextElem = null;
-                    while (iterator.hasNext()) {
-                        final E e = iterator.next();
-                        if (e == null) continue;
-                        if (matchesScanFilters(e, hasHas, allenSize, fSingleRel, fSingleTarget, fSingleQuant,
-                                fMultiRels, fMultiTargets, fMultiQuants, nextViewWindow)) {
-                            nextElem = e;
-                            break;
+                    if (!closed) {
+                        while (iterator.hasNext()) {
+                            final E e = iterator.next();
+                            if (e == null) continue;
+                            if (matchesScanFilters(e, hasHas, allenSize, fSingleRel, fSingleTarget, fSingleQuant,
+                                    fMultiRels, fMultiTargets, fMultiQuants, nextViewWindow)) {
+                                nextElem = e;
+                                break;
+                            }
+                        }
+                        if (nextElem == null) {
+                            close();
                         }
                     }
                     prepared = true;
@@ -538,6 +548,14 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
                     final E res = nextElem;
                     prepared = false;
                     return res;
+                }
+
+                @Override
+                public void close() {
+                    if (!closed) {
+                        closed = true;
+                        CloseableIterator.closeIterator(iterator);
+                    }
                 }
             });
         }

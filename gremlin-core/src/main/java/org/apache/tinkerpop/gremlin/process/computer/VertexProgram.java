@@ -227,6 +227,8 @@ public interface VertexProgram<M> extends Cloneable {
             final V vertexProgram = constructor.newInstance();
             vertexProgram.loadState(graph, configuration);
             return vertexProgram;
+        } catch (final UnsupportedOperationException e) {
+            throw e;
         } catch (final Exception e) {
             throw new IllegalStateException(e.getMessage(), e);
         }

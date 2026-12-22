@@ -54,10 +54,15 @@ import java.util.Objects;
 public final class WindowStep<S> extends FilterStep<S> {
 
     private final Lifetime window;
+    private transient boolean preFilteredByGraphStep = false;
 
     public WindowStep(final Traversal.Admin traversal, final Lifetime window) {
         super(traversal);
         this.window = Objects.requireNonNull(window, "Temporal window cannot be null");
+    }
+
+    public void setPreFilteredByGraphStep(final boolean preFilteredByGraphStep) {
+        this.preFilteredByGraphStep = preFilteredByGraphStep;
     }
 
     @Override
@@ -81,7 +86,8 @@ public final class WindowStep<S> extends FilterStep<S> {
         } else {
             newContext = window;
         }
-        if (!LifetimeHelper.isAliveDuring(baseElement, newContext))
+        if (!(this.preFilteredByGraphStep && element == unwrappedTemporal)
+                && !LifetimeHelper.isAliveDuring(baseElement, newContext))
             return false;
 
         // Avoid allocating decorator wrappers when feeding directly into a terminal CountGlobalStep.
@@ -119,6 +125,8 @@ public final class WindowStep<S> extends FilterStep<S> {
     @Override
     @SuppressWarnings("CloneDoesntDeclareCloneNotSupportedException")
     public WindowStep<S> clone() {
-        return (WindowStep<S>) super.clone();
+        final WindowStep<S> clone = (WindowStep<S>) super.clone();
+        clone.preFilteredByGraphStep = false;
+        return clone;
     }
 }
