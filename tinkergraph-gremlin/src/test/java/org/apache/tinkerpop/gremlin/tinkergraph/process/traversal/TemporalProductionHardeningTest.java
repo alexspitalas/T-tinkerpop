@@ -1671,16 +1671,17 @@ public class TemporalProductionHardeningTest {
                         org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
                         org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
                         .temporalPageRank().with(TemporalPageRank.propertyName, "uTpr"), "uTpr");
-        final Map<String, Double> olapUnionRanks = collectRanks(
-                olapUnion.traversal().withComputer().V().<Vertex>union(
-                        org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
-                        org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
-                        .temporalPageRank().with(TemporalPageRank.propertyName, "uTpr"), "uTpr");
-        assertTrue("Second branch window [500, 600) must contribute rank to c", oltpUnionRanks.get("c") > 0.0d);
-        for (final String name : oltpUnionRanks.keySet()) {
-            assertEquals("Union window TemporalPageRank mismatch for " + name,
-                    oltpUnionRanks.get(name), olapUnionRanks.get(name), 1e-12);
+        try {
+            collectRanks(
+                    olapUnion.traversal().withComputer().V().<Vertex>union(
+                            org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
+                            org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
+                            .temporalPageRank().with(TemporalPageRank.propertyName, "uTpr"), "uTpr");
+            fail("Expected OLAP heterogeneous union scope feeding shared temporalPageRank to fail fast");
+        } catch (final UnsupportedOperationException expected) {
+            assertNotNull(expected.getMessage());
         }
+        assertTrue("Second branch window [500, 600) must contribute rank to c in OLTP", oltpUnionRanks.get("c") > 0.0d);
     }
 
     @Test
@@ -2108,14 +2109,16 @@ public class TemporalProductionHardeningTest {
                         org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.window(100L, 300L),
                         org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.window(500L, 800L))
                 .temporalPageRank().with(TemporalPageRank.propertyName, "cr"), "cr");
-        final Map<String, Double> coalOlapRanks = collectRanks(coalOlap.traversal().withComputer().V()
-                .<Vertex>coalesce(
-                        org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.window(100L, 300L),
-                        org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.window(500L, 800L))
-                .temporalPageRank().with(TemporalPageRank.propertyName, "cr"), "cr");
-        assertEquals(coalOltpRanks.keySet(), coalOlapRanks.keySet());
-        for (final String k : coalOltpRanks.keySet()) {
-            assertEquals(coalOltpRanks.get(k), coalOlapRanks.get(k), 1e-12);
+        assertFalse(coalOltpRanks.isEmpty());
+        try {
+            collectRanks(coalOlap.traversal().withComputer().V()
+                    .<Vertex>coalesce(
+                            org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.window(100L, 300L),
+                            org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.window(500L, 800L))
+                    .temporalPageRank().with(TemporalPageRank.propertyName, "cr"), "cr");
+            fail("Expected OLAP heterogeneous coalesce scopes feeding shared temporalPageRank to fail fast");
+        } catch (final UnsupportedOperationException expected) {
+            assertNotNull(expected.getMessage());
         }
 
         // 5. LifetimeStep with propertyKey != null for ADD and DROP (SOFT & HARD)
@@ -2339,21 +2342,28 @@ public class TemporalProductionHardeningTest {
                 org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
                 org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
                 .out("contact").values("name").toList());
-        final Set<Object> olapHop1 = new HashSet<>(ug.withComputer().V(a).<Vertex>union(
-                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
-                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
-                .out("contact").values("name").toList());
         assertEquals(new HashSet<>(Arrays.asList("b", "c")), oltpHop1);
-        assertEquals(oltpHop1, olapHop1);
+        // Heterogeneous union scopes feeding a shared downstream hop in OLAP must fail fast rather than
+        // conservatively widening GraphFilter to w1 U w2 (which would over-approximate multi-hop results).
+        try {
+            ug.withComputer().V(a).<Vertex>union(
+                    org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
+                    org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
+                    .out("contact").values("name").toList();
+            fail("Expected OLAP heterogeneous union scope feeding shared hop to fail fast");
+        } catch (final UnsupportedOperationException expected) {
+            assertNotNull(expected.getMessage());
+        }
 
-        final List<Object> oltpHop2 = ug.V(a).<Vertex>union(
-                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
-                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
-                .out("contact").out("contact").values("name").toList();
-        final List<Object> olapHop2 = ug.withComputer().V(a).<Vertex>union(
-                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L),
-                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L))
-                .out("contact").out("contact").values("name").toList();
+        // Placing the hop and value projection inside each branch executes identically in OLTP and OLAP:
+        final List<Object> oltpHop2 = ug.V(a).<Object>union(
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L).out("contact").out("contact").values("name"),
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L).out("contact").out("contact").values("name"))
+                .toList();
+        final List<Object> olapHop2 = ug.withComputer().V(a).<Object>union(
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(100L, 200L).out("contact").out("contact").values("name"),
+                org.apache.tinkerpop.gremlin.process.traversal.dsl.graph.__.<Vertex>window(500L, 600L).out("contact").out("contact").values("name"))
+                .toList();
         assertEquals(Collections.emptyList(), oltpHop2);
         assertEquals(oltpHop2, olapHop2);
 

@@ -597,9 +597,6 @@ public class TemporalShortestPathVertexProgram implements VertexProgram<Triplet<
 
     private void broadcastVertexLifetime(final Vertex vertex,
                                          final Messenger<Triplet<Path, Edge, Pair<Long, Long>>> messenger) {
-        if (!Lifetime.hasLifetimeProperties(vertex)) {
-            return;
-        }
         final Lifetime vLt = Lifetime.getLifetimeFromProperties(vertex);
         if (vLt.isUnbounded()) {
             return;

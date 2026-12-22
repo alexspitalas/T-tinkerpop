@@ -85,15 +85,13 @@ public final class LifetimeHelper {
             }
             final Element base = Lifetime.unwrapElement(element);
             if (base != element) {
-                return !Lifetime.hasLifetimeProperties(base)
-                        || intersects(Lifetime.fromProperties(base), window);
+                final Lifetime baseLt = Lifetime.getLifetimeFromProperties(base);
+                return baseLt.isUnbounded() || intersects(baseLt, window);
             }
             return true;
         }
-        if (!Lifetime.hasLifetimeProperties(element)) {
-            return true;
-        }
-        return intersects(Lifetime.fromProperties(element), window);
+        final Lifetime lt = Lifetime.getLifetimeFromProperties(element);
+        return lt.isUnbounded() || intersects(lt, window);
     }
 
     /**
@@ -128,19 +126,28 @@ public final class LifetimeHelper {
         if (base instanceof Edge && !effective.isEmpty()) {
             final Edge edge = (Edge) base;
             final Vertex outV = edge.outVertex();
-            if (outV != null && Lifetime.hasLifetimeProperties(outV)) {
-                effective = effective.intersection(Lifetime.getLifetimeFromProperties(outV));
+            if (outV != null) {
+                final Lifetime outLt = Lifetime.getLifetimeFromProperties(outV);
+                if (!outLt.isUnbounded()) {
+                    effective = effective.intersection(outLt);
+                }
             }
             if (!effective.isEmpty()) {
                 final Vertex inV = edge.inVertex();
-                if (inV != null && !inV.equals(outV) && Lifetime.hasLifetimeProperties(inV)) {
-                    effective = effective.intersection(Lifetime.getLifetimeFromProperties(inV));
+                if (inV != null && !inV.equals(outV)) {
+                    final Lifetime inLt = Lifetime.getLifetimeFromProperties(inV);
+                    if (!inLt.isUnbounded()) {
+                        effective = effective.intersection(inLt);
+                    }
                 }
             }
         } else if (base instanceof VertexProperty && !effective.isEmpty()) {
             final Vertex parent = ((VertexProperty<?>) base).element();
-            if (parent != null && Lifetime.hasLifetimeProperties(parent)) {
-                effective = effective.intersection(Lifetime.getLifetimeFromProperties(parent));
+            if (parent != null) {
+                final Lifetime parentLt = Lifetime.getLifetimeFromProperties(parent);
+                if (!parentLt.isUnbounded()) {
+                    effective = effective.intersection(parentLt);
+                }
             }
         }
 
@@ -166,7 +173,7 @@ public final class LifetimeHelper {
             return false;
         }
         final Element base = Lifetime.unwrapElement(edge);
-        return !Lifetime.hasLifetimeProperties(base) || Lifetime.getLifetimeFromProperties(base).isUnbounded();
+        return Lifetime.getLifetimeFromProperties(base).isUnbounded();
     }
 
     /**

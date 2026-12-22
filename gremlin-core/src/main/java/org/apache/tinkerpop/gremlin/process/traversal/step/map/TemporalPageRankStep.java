@@ -232,12 +232,10 @@ public final class TemporalPageRankStep<S> extends AbstractStep<S, S> implements
         final Map<Object, Lifetime> restrictedVertexLifetimes = new HashMap<>();
         boolean anyRestrictedVertex = false;
         for (final Vertex vertex : scopedVertices.values()) {
-            if (Lifetime.hasLifetimeProperties(vertex)) {
-                final Lifetime vLt = Lifetime.getLifetimeFromProperties(vertex);
-                if (!vLt.isUnbounded()) {
-                    anyRestrictedVertex = true;
-                    restrictedVertexLifetimes.put(vertex.id(), vLt);
-                }
+            final Lifetime vLt = Lifetime.getLifetimeFromProperties(vertex);
+            if (!vLt.isUnbounded()) {
+                anyRestrictedVertex = true;
+                restrictedVertexLifetimes.put(vertex.id(), vLt);
             }
         }
 

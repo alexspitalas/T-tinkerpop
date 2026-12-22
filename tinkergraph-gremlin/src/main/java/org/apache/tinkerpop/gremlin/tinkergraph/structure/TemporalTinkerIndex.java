@@ -194,6 +194,12 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
 
     @Override
     public List<T> getTemporal(final String key, final BiPredicate predicate, final Object value) {
+        return getTemporal(key, predicate, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public List<T> getTemporal(final String key, final BiPredicate predicate, final Object value,
+                               final Temporal.Quantifier quantifier) {
         if (!(predicate instanceof Temporal)) {
             return super.get(key, value);
         }
@@ -208,11 +214,18 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return Collections.emptyList();
         }
-        return new ArrayList<>(store.query((Temporal) predicate, queryLifetime));
+        return new ArrayList<>(store.query((Temporal) predicate, queryLifetime,
+                quantifier != null ? quantifier : Temporal.Quantifier.ALL));
     }
 
     @Override
     public List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        return getTemporalConvex(key, intervalRelation, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation,
+                                     final Object value, final Temporal.Quantifier quantifier) {
         if (!TemporalIndex.supportsConvex(intervalRelation)) {
             return Collections.emptyList();
         }
@@ -227,11 +240,18 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return Collections.emptyList();
         }
-        return new ArrayList<>(store.queryConvex(intervalRelation, queryLifetime));
+        return new ArrayList<>(store.queryConvex(intervalRelation, queryLifetime,
+                quantifier != null ? quantifier : Temporal.Quantifier.ALL));
     }
 
     @Override
     public int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value) {
+        return estimateTemporalCandidateCount(key, predicate, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value,
+                                              final Temporal.Quantifier quantifier) {
         if (!(predicate instanceof Temporal) || !TemporalIndex.supports(predicate)) {
             return -1;
         }
@@ -246,11 +266,18 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return 0;
         }
-        return store.estimateCandidateCount((Temporal) predicate, queryLifetime);
+        return store.estimateCandidateCount((Temporal) predicate, queryLifetime,
+                quantifier != null ? quantifier : Temporal.Quantifier.ALL);
     }
 
     @Override
     public int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        return estimateTemporalConvexCandidateCount(key, intervalRelation, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation,
+                                                    final Object value, final Temporal.Quantifier quantifier) {
         if (!TemporalIndex.supportsConvex(intervalRelation)) {
             return -1;
         }
@@ -265,7 +292,8 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return 0;
         }
-        return store.estimateConvexCandidateCount(intervalRelation, queryLifetime);
+        return store.estimateConvexCandidateCount(intervalRelation, queryLifetime,
+                quantifier != null ? quantifier : Temporal.Quantifier.ALL);
     }
 
     @SuppressWarnings("unchecked")

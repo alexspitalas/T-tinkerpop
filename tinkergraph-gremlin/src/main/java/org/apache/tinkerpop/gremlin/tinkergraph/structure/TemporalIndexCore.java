@@ -49,6 +49,7 @@ final class TemporalIndexCore<K> {
     private final Map<K, Set<Lifetime>> indexedLifetimes = new HashMap<>();
     private final Set<K> unboundedElements = new HashSet<>();
     private final Set<K> invalidElements = new HashSet<>();
+    private int multiIntervalLifetimeCount = 0;
 
     /**
      * Evicts any previously indexed intervals for {@code entry} and marks {@code entry} as having invalid temporal
@@ -134,6 +135,9 @@ final class TemporalIndexCore<K> {
                 unboundedElements.remove(entry);
             } else {
                 final int count = lt.getIntervalCount();
+                if (count > 1) {
+                    multiIntervalLifetimeCount--;
+                }
                 for (int i = 0; i < count; i++) {
                     tree.remove(lt.getStartMillis(i), lt.getEndMillis(i), entry);
                 }
@@ -147,6 +151,9 @@ final class TemporalIndexCore<K> {
                 unboundedElements.add(entry);
             } else {
                 final int count = lt.getIntervalCount();
+                if (count > 1) {
+                    multiIntervalLifetimeCount++;
+                }
                 for (int i = 0; i < count; i++) {
                     tree.put(lt.getStartMillis(i), lt.getEndMillis(i), entry);
                 }
@@ -163,6 +170,10 @@ final class TemporalIndexCore<K> {
      * combined with {@code unboundedElements} when {@link Lifetime#UNBOUNDED} can satisfy {@code temporalOp}.
      */
     Set<K> query(final Temporal temporalOp, final Lifetime queryLifetime) {
+        return query(temporalOp, queryLifetime, Temporal.Quantifier.ALL);
+    }
+
+    Set<K> query(final Temporal temporalOp, final Lifetime queryLifetime, final Temporal.Quantifier quantifier) {
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return Collections.emptySet();
         }
@@ -175,21 +186,36 @@ final class TemporalIndexCore<K> {
             if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
                 return Collections.emptySet();
             }
-            final Set<K> candidates = new HashSet<>();
+            // Point stabbing is sound for overlaps/overlappedBy/contains under ANY (exists a sub-interval
+            // stabbing qS or qE) or when no multi-interval lifetimes exist (under holistic ALL, a multi-interval
+            // outer hull may straddle qS or qE across a gap between sub-intervals).
+            final boolean canPointStab = quantifier == Temporal.Quantifier.ANY || multiIntervalLifetimeCount == 0;
+            final boolean canReturnDirect = count == 1
+                    && (unboundedElements.isEmpty() || !TemporalIndex.canMatchUnbounded(temporalOp, queryLifetime))
+                    && invalidElements.isEmpty();
+            final Set<K> candidates = canReturnDirect ? null : new HashSet<>();
             if (!indexedLifetimes.isEmpty()) {
                 switch (temporalOp) {
-                    case precedes:
-                        candidates.addAll(tree.searchEndingBefore(maxQueryStart));
+                    case precedes: {
+                        final Set<K> s = tree.searchEndingBefore(maxQueryStart);
+                        if (canReturnDirect) return s;
+                        candidates.addAll(s);
                         break;
+                    }
                     case meets:
+                        if (canReturnDirect) return tree.searchByEndTime(queryLifetime.getStartMillis(0));
                         for (int i = 0; i < count; i++) {
                             candidates.addAll(tree.searchByEndTime(queryLifetime.getStartMillis(i)));
                         }
                         break;
-                    case succeeds:
-                        candidates.addAll(tree.searchStartingAfter(minQueryEnd));
+                    case succeeds: {
+                        final Set<K> s = tree.searchStartingAfter(minQueryEnd);
+                        if (canReturnDirect) return s;
+                        candidates.addAll(s);
                         break;
+                    }
                     case metBy:
+                        if (canReturnDirect) return tree.searchByStartTime(queryLifetime.getEndMillis(0));
                         for (int i = 0; i < count; i++) {
                             candidates.addAll(tree.searchByStartTime(queryLifetime.getEndMillis(i)));
                         }
@@ -197,17 +223,91 @@ final class TemporalIndexCore<K> {
                     case starts:
                     case startedBy:
                     case eq:
+                        if (canReturnDirect) return tree.searchByStartTime(queryLifetime.getStartMillis(0));
                         for (int i = 0; i < count; i++) {
                             candidates.addAll(tree.searchByStartTime(queryLifetime.getStartMillis(i)));
                         }
                         break;
                     case finishes:
                     case finishedBy:
+                        if (canReturnDirect) return tree.searchByEndTime(queryLifetime.getEndMillis(0));
                         for (int i = 0; i < count; i++) {
                             candidates.addAll(tree.searchByEndTime(queryLifetime.getEndMillis(i)));
                         }
                         break;
+                    case overlaps:
+                        if (canPointStab) {
+                            if (canReturnDirect) {
+                                final long qS = queryLifetime.getStartMillis(0);
+                                final long qE = queryLifetime.getEndMillis(0);
+                                return qS != Long.MIN_VALUE
+                                        ? tree.searchOverlaps(qS, qS)
+                                        : tree.searchOverlaps(qS, qE);
+                            }
+                            for (int i = 0; i < count; i++) {
+                                final long qS = queryLifetime.getStartMillis(i);
+                                final long qE = queryLifetime.getEndMillis(i);
+                                candidates.addAll(qS != Long.MIN_VALUE
+                                        ? tree.searchOverlaps(qS, qS)
+                                        : tree.searchOverlaps(qS, qE));
+                            }
+                        } else {
+                            if (canReturnDirect) {
+                                return tree.searchOverlaps(queryLifetime.getStartMillis(0), queryLifetime.getEndMillis(0));
+                            }
+                            for (int i = 0; i < count; i++) {
+                                candidates.addAll(tree.searchOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
+                            }
+                        }
+                        break;
+                    case overlappedBy:
+                        if (canPointStab) {
+                            if (canReturnDirect) {
+                                final long qS = queryLifetime.getStartMillis(0);
+                                final long qE = queryLifetime.getEndMillis(0);
+                                return qE != Long.MAX_VALUE
+                                        ? tree.searchOverlaps(qE, qE)
+                                        : tree.searchOverlaps(qS, qE);
+                            }
+                            for (int i = 0; i < count; i++) {
+                                final long qS = queryLifetime.getStartMillis(i);
+                                final long qE = queryLifetime.getEndMillis(i);
+                                candidates.addAll(qE != Long.MAX_VALUE
+                                        ? tree.searchOverlaps(qE, qE)
+                                        : tree.searchOverlaps(qS, qE));
+                            }
+                        } else {
+                            if (canReturnDirect) {
+                                return tree.searchOverlaps(queryLifetime.getStartMillis(0), queryLifetime.getEndMillis(0));
+                            }
+                            for (int i = 0; i < count; i++) {
+                                candidates.addAll(tree.searchOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
+                            }
+                        }
+                        break;
+                    case contains:
+                        if (canPointStab) {
+                            if (canReturnDirect) {
+                                return searchTightestContainsPointUnlocked(
+                                        queryLifetime.getStartMillis(0), queryLifetime.getEndMillis(0));
+                            }
+                            for (int i = 0; i < count; i++) {
+                                candidates.addAll(searchTightestContainsPointUnlocked(
+                                        queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
+                            }
+                        } else {
+                            if (canReturnDirect) {
+                                return tree.searchOverlaps(queryLifetime.getStartMillis(0), queryLifetime.getEndMillis(0));
+                            }
+                            for (int i = 0; i < count; i++) {
+                                candidates.addAll(tree.searchOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
+                            }
+                        }
+                        break;
                     default:
+                        if (canReturnDirect) {
+                            return tree.searchOverlaps(queryLifetime.getStartMillis(0), queryLifetime.getEndMillis(0));
+                        }
                         for (int i = 0; i < count; i++) {
                             candidates.addAll(tree.searchOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i)));
                         }
@@ -220,7 +320,7 @@ final class TemporalIndexCore<K> {
             if (!invalidElements.isEmpty()) {
                 candidates.addAll(invalidElements);
             }
-            return candidates;
+            return candidates == null ? Collections.emptySet() : candidates;
         } finally {
             lock.readLock().unlock();
         }
@@ -231,6 +331,10 @@ final class TemporalIndexCore<K> {
      * that {@link #query(Temporal, Lifetime)} will visit.
      */
     int estimateCandidateCount(final Temporal temporalOp, final Lifetime queryLifetime) {
+        return estimateCandidateCount(temporalOp, queryLifetime, Temporal.Quantifier.ALL);
+    }
+
+    int estimateCandidateCount(final Temporal temporalOp, final Lifetime queryLifetime, final Temporal.Quantifier quantifier) {
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return 0;
         }
@@ -243,6 +347,7 @@ final class TemporalIndexCore<K> {
             if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
                 return 0;
             }
+            final boolean canPointStab = quantifier == Temporal.Quantifier.ANY || multiIntervalLifetimeCount == 0;
             long est = 0L;
             if (!indexedLifetimes.isEmpty()) {
                 switch (temporalOp) {
@@ -275,6 +380,33 @@ final class TemporalIndexCore<K> {
                             est += tree.countByEndTime(queryLifetime.getEndMillis(i));
                         }
                         break;
+                    case overlaps:
+                        for (int i = 0; i < count; i++) {
+                            final long qS = queryLifetime.getStartMillis(i);
+                            final long qE = queryLifetime.getEndMillis(i);
+                            est += (canPointStab && qS != Long.MIN_VALUE)
+                                    ? tree.countOverlaps(qS, qS)
+                                    : tree.countOverlaps(qS, qE);
+                        }
+                        break;
+                    case overlappedBy:
+                        for (int i = 0; i < count; i++) {
+                            final long qS = queryLifetime.getStartMillis(i);
+                            final long qE = queryLifetime.getEndMillis(i);
+                            est += (canPointStab && qE != Long.MAX_VALUE)
+                                    ? tree.countOverlaps(qE, qE)
+                                    : tree.countOverlaps(qS, qE);
+                        }
+                        break;
+                    case contains:
+                        for (int i = 0; i < count; i++) {
+                            final long qS = queryLifetime.getStartMillis(i);
+                            final long qE = queryLifetime.getEndMillis(i);
+                            est += canPointStab
+                                    ? countTightestContainsPointUnlocked(qS, qE)
+                                    : tree.countOverlaps(qS, qE);
+                        }
+                        break;
                     default:
                         for (int i = 0; i < count; i++) {
                             est += tree.countOverlaps(queryLifetime.getStartMillis(i), queryLifetime.getEndMillis(i));
@@ -292,16 +424,47 @@ final class TemporalIndexCore<K> {
         }
     }
 
+    private Set<K> searchTightestContainsPointUnlocked(final long qS, final long qE) {
+        final boolean hasS = qS != Long.MIN_VALUE;
+        final boolean hasE = qE != Long.MAX_VALUE;
+        if (hasS && hasE) {
+            return tree.countOverlaps(qS, qS) <= tree.countOverlaps(qE, qE)
+                    ? tree.searchOverlaps(qS, qS)
+                    : tree.searchOverlaps(qE, qE);
+        } else if (hasS) {
+            return tree.searchOverlaps(qS, qS);
+        } else if (hasE) {
+            return tree.searchOverlaps(qE, qE);
+        }
+        return tree.searchOverlaps(qS, qE);
+    }
+
+    private int countTightestContainsPointUnlocked(final long qS, final long qE) {
+        final boolean hasS = qS != Long.MIN_VALUE;
+        final boolean hasE = qE != Long.MAX_VALUE;
+        if (hasS && hasE) {
+            return Math.min(tree.countOverlaps(qS, qS), tree.countOverlaps(qE, qE));
+        } else if (hasS) {
+            return tree.countOverlaps(qS, qS);
+        } else if (hasE) {
+            return tree.countOverlaps(qE, qE);
+        }
+        return tree.countOverlaps(qS, qE);
+    }
+
     private enum ConvexProbeKind {
         NONE,
         BY_START_QS, BY_START_QE,
         BY_END_QS, BY_END_QE,
+        POINT_QS, POINT_QE,
         OVERLAPS,
         END_BEFORE_QS, END_AT_OR_BEFORE_QS, END_BEFORE_QE, END_AT_OR_BEFORE_QE,
         START_AFTER_QE, START_AT_OR_AFTER_QE, START_AFTER_QS, START_AT_OR_AFTER_QS
     }
 
-    private ConvexProbeKind selectBestConvexProbeUnlocked(final GeneralizedIntervalRelation rel, final long qS, final long qE) {
+    private ConvexProbeKind selectBestConvexProbeUnlocked(final GeneralizedIntervalRelation rel,
+                                                          final long qS, final long qE,
+                                                          final boolean canPointStab) {
         if (qS >= qE) {
             return ConvexProbeKind.NONE;
         }
@@ -326,6 +489,14 @@ final class TemporalIndexCore<K> {
         } else if (l2 == 3 && u2 == 3) {
             final int c = tree.countByEndTime(qE);
             if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.BY_END_QE; }
+        }
+        if (canPointStab && u1 <= 1 && l2 >= 2 && qS != Long.MIN_VALUE) {
+            final int c = tree.countOverlaps(qS, qS);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.POINT_QS; }
+        }
+        if (canPointStab && u1 <= 2 && l2 >= 4 && qE != Long.MAX_VALUE) {
+            final int c = tree.countOverlaps(qE, qE);
+            if (c < bestCount) { bestCount = c; bestKind = ConvexProbeKind.POINT_QE; }
         }
         if (u1 <= 2 && l2 >= 2) {
             final int c = tree.countOverlaps(qS, qE);
@@ -366,6 +537,8 @@ final class TemporalIndexCore<K> {
             case BY_START_QE: return tree.countByStartTime(qE);
             case BY_END_QS: return tree.countByEndTime(qS);
             case BY_END_QE: return tree.countByEndTime(qE);
+            case POINT_QS: return tree.countOverlaps(qS, qS);
+            case POINT_QE: return tree.countOverlaps(qE, qE);
             case OVERLAPS: return tree.countOverlaps(qS, qE);
             case END_BEFORE_QS: return tree.countEndingBefore(qS);
             case END_AT_OR_BEFORE_QS: return tree.countEndingAtOrBefore(qS);
@@ -385,6 +558,8 @@ final class TemporalIndexCore<K> {
             case BY_START_QE: out.addAll(tree.searchByStartTime(qE)); break;
             case BY_END_QS: out.addAll(tree.searchByEndTime(qS)); break;
             case BY_END_QE: out.addAll(tree.searchByEndTime(qE)); break;
+            case POINT_QS: out.addAll(tree.searchOverlaps(qS, qS)); break;
+            case POINT_QE: out.addAll(tree.searchOverlaps(qE, qE)); break;
             case OVERLAPS: out.addAll(tree.searchOverlaps(qS, qE)); break;
             case END_BEFORE_QS: out.addAll(tree.searchEndingBefore(qS)); break;
             case END_AT_OR_BEFORE_QS: out.addAll(tree.searchEndingAtOrBefore(qS)); break;
@@ -403,6 +578,12 @@ final class TemporalIndexCore<K> {
      * {@code \Pi(2, 2)} relation, returning {@code -1} if any query sub-interval is not indexable.
      */
     int estimateConvexCandidateCount(final GeneralizedIntervalRelation rel, final Lifetime queryLifetime) {
+        return estimateConvexCandidateCount(rel, queryLifetime, Temporal.Quantifier.ALL);
+    }
+
+    int estimateConvexCandidateCount(final GeneralizedIntervalRelation rel,
+                                     final Lifetime queryLifetime,
+                                     final Temporal.Quantifier quantifier) {
         if (!TemporalIndex.supportsConvex(rel) || queryLifetime == null || queryLifetime.isEmpty()) {
             return -1;
         }
@@ -412,12 +593,13 @@ final class TemporalIndexCore<K> {
             if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
                 return 0;
             }
+            final boolean canPointStab = quantifier == Temporal.Quantifier.ANY || multiIntervalLifetimeCount == 0;
             long est = 0L;
             if (!indexedLifetimes.isEmpty()) {
                 for (int i = 0; i < count; i++) {
                     final long qS = queryLifetime.getStartMillis(i);
                     final long qE = queryLifetime.getEndMillis(i);
-                    final ConvexProbeKind best = selectBestConvexProbeUnlocked(rel, qS, qE);
+                    final ConvexProbeKind best = selectBestConvexProbeUnlocked(rel, qS, qE, canPointStab);
                     if (best == ConvexProbeKind.NONE) {
                         return -1;
                     }
@@ -439,6 +621,12 @@ final class TemporalIndexCore<K> {
      * selecting the lowest-cardinality endpoint/overlap probe per query sub-interval.
      */
     Set<K> queryConvex(final GeneralizedIntervalRelation rel, final Lifetime queryLifetime) {
+        return queryConvex(rel, queryLifetime, Temporal.Quantifier.ALL);
+    }
+
+    Set<K> queryConvex(final GeneralizedIntervalRelation rel,
+                       final Lifetime queryLifetime,
+                       final Temporal.Quantifier quantifier) {
         if (!TemporalIndex.supportsConvex(rel) || queryLifetime == null || queryLifetime.isEmpty()) {
             return Collections.emptySet();
         }
@@ -448,12 +636,13 @@ final class TemporalIndexCore<K> {
             if (indexedLifetimes.isEmpty() && invalidElements.isEmpty()) {
                 return Collections.emptySet();
             }
+            final boolean canPointStab = quantifier == Temporal.Quantifier.ANY || multiIntervalLifetimeCount == 0;
             final Set<K> candidates = new HashSet<>();
             if (!indexedLifetimes.isEmpty()) {
                 for (int i = 0; i < count; i++) {
                     final long qS = queryLifetime.getStartMillis(i);
                     final long qE = queryLifetime.getEndMillis(i);
-                    final ConvexProbeKind best = selectBestConvexProbeUnlocked(rel, qS, qE);
+                    final ConvexProbeKind best = selectBestConvexProbeUnlocked(rel, qS, qE, canPointStab);
                     if (best == ConvexProbeKind.NONE) {
                         candidates.addAll(indexedLifetimes.keySet());
                         break;
@@ -480,6 +669,7 @@ final class TemporalIndexCore<K> {
             indexedLifetimes.clear();
             unboundedElements.clear();
             invalidElements.clear();
+            multiIntervalLifetimeCount = 0;
         } finally {
             lock.writeLock().unlock();
         }

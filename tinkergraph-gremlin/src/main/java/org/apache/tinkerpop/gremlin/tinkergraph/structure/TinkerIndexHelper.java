@@ -27,17 +27,29 @@ public final class TinkerIndexHelper {
     }
 
     public static List<TinkerVertex> queryVertexIndex(final AbstractTinkerGraph graph, final String key, final java.util.function.BiPredicate predicate, final Object value) {
+        return queryVertexIndex(graph, key, predicate, value, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL);
+    }
+
+    public static List<TinkerVertex> queryVertexIndex(final AbstractTinkerGraph graph, final String key,
+                                                      final java.util.function.BiPredicate predicate, final Object value,
+                                                      final org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier quantifier) {
         if (graph.vertexIndex == null) return Collections.emptyList();
         if (graph.vertexIndex instanceof TemporalIndex) {
-            return ((TemporalIndex<TinkerVertex>) graph.vertexIndex).getTemporal(key, predicate, value);
+            return ((TemporalIndex<TinkerVertex>) graph.vertexIndex).getTemporal(key, predicate, value, quantifier);
         }
         return graph.vertexIndex.get(key, value);
     }
 
     public static List<TinkerEdge> queryEdgeIndex(final AbstractTinkerGraph graph, final String key, final java.util.function.BiPredicate predicate, final Object value) {
+        return queryEdgeIndex(graph, key, predicate, value, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL);
+    }
+
+    public static List<TinkerEdge> queryEdgeIndex(final AbstractTinkerGraph graph, final String key,
+                                                  final java.util.function.BiPredicate predicate, final Object value,
+                                                  final org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier quantifier) {
         if (graph.edgeIndex == null) return Collections.emptyList();
         if (graph.edgeIndex instanceof TemporalIndex) {
-            return ((TemporalIndex<TinkerEdge>) graph.edgeIndex).getTemporal(key, predicate, value);
+            return ((TemporalIndex<TinkerEdge>) graph.edgeIndex).getTemporal(key, predicate, value, quantifier);
         }
         return graph.edgeIndex.get(key, value);
     }
@@ -45,8 +57,15 @@ public final class TinkerIndexHelper {
     public static List<TinkerVertex> queryVertexConvexIndex(final AbstractTinkerGraph graph, final String key,
                                                             final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
                                                             final Object value) {
+        return queryVertexConvexIndex(graph, key, intervalRelation, value, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL);
+    }
+
+    public static List<TinkerVertex> queryVertexConvexIndex(final AbstractTinkerGraph graph, final String key,
+                                                            final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
+                                                            final Object value,
+                                                            final org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier quantifier) {
         if (graph.vertexIndex instanceof TemporalIndex) {
-            return ((TemporalIndex<TinkerVertex>) graph.vertexIndex).getTemporalConvex(key, intervalRelation, value);
+            return ((TemporalIndex<TinkerVertex>) graph.vertexIndex).getTemporalConvex(key, intervalRelation, value, quantifier);
         }
         return Collections.emptyList();
     }
@@ -54,8 +73,15 @@ public final class TinkerIndexHelper {
     public static List<TinkerEdge> queryEdgeConvexIndex(final AbstractTinkerGraph graph, final String key,
                                                         final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
                                                         final Object value) {
+        return queryEdgeConvexIndex(graph, key, intervalRelation, value, org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL);
+    }
+
+    public static List<TinkerEdge> queryEdgeConvexIndex(final AbstractTinkerGraph graph, final String key,
+                                                        final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
+                                                        final Object value,
+                                                        final org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier quantifier) {
         if (graph.edgeIndex instanceof TemporalIndex) {
-            return ((TemporalIndex<TinkerEdge>) graph.edgeIndex).getTemporalConvex(key, intervalRelation, value);
+            return ((TemporalIndex<TinkerEdge>) graph.edgeIndex).getTemporalConvex(key, intervalRelation, value, quantifier);
         }
         return Collections.emptyList();
     }
@@ -65,10 +91,20 @@ public final class TinkerIndexHelper {
                                                      final String key,
                                                      final java.util.function.BiPredicate<?, ?> predicate,
                                                      final Object value) {
+        return estimateTemporalCandidateCount(graph, elementClass, key, predicate, value,
+                org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL);
+    }
+
+    public static int estimateTemporalCandidateCount(final AbstractTinkerGraph graph,
+                                                     final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                                     final String key,
+                                                     final java.util.function.BiPredicate<?, ?> predicate,
+                                                     final Object value,
+                                                     final org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier quantifier) {
         final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass)
                 ? graph.vertexIndex : graph.edgeIndex;
         if (index instanceof TemporalIndex) {
-            return ((TemporalIndex<?>) index).estimateTemporalCandidateCount(key, predicate, value);
+            return ((TemporalIndex<?>) index).estimateTemporalCandidateCount(key, predicate, value, quantifier);
         }
         return -1;
     }
@@ -78,10 +114,20 @@ public final class TinkerIndexHelper {
                                                            final String key,
                                                            final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
                                                            final Object value) {
+        return estimateTemporalConvexCandidateCount(graph, elementClass, key, intervalRelation, value,
+                org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier.ALL);
+    }
+
+    public static int estimateTemporalConvexCandidateCount(final AbstractTinkerGraph graph,
+                                                           final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                                           final String key,
+                                                           final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation,
+                                                           final Object value,
+                                                           final org.apache.tinkerpop.gremlin.process.traversal.Temporal.Quantifier quantifier) {
         final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass)
                 ? graph.vertexIndex : graph.edgeIndex;
         if (index instanceof TemporalIndex) {
-            return ((TemporalIndex<?>) index).estimateTemporalConvexCandidateCount(key, intervalRelation, value);
+            return ((TemporalIndex<?>) index).estimateTemporalConvexCandidateCount(key, intervalRelation, value, quantifier);
         }
         return -1;
     }

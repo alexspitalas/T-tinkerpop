@@ -20,6 +20,7 @@ package org.apache.tinkerpop.gremlin.process.traversal.step.filter;
 
 import org.apache.tinkerpop.gremlin.process.traversal.Traversal;
 import org.apache.tinkerpop.gremlin.process.traversal.Traverser;
+import org.apache.tinkerpop.gremlin.process.traversal.step.map.CountGlobalStep;
 import org.apache.tinkerpop.gremlin.structure.Edge;
 import org.apache.tinkerpop.gremlin.structure.Element;
 import org.apache.tinkerpop.gremlin.structure.Vertex;
@@ -83,12 +84,15 @@ public final class WindowStep<S> extends FilterStep<S> {
         if (!LifetimeHelper.isAliveDuring(baseElement, newContext))
             return false;
 
-        if (unwrappedTemporal instanceof VertexProperty) {
-            traverser.set((S) new TemporalVertexProperty<>((VertexProperty<?>) unwrappedTemporal, newContext));
-        } else if (unwrappedTemporal instanceof Vertex) {
-            traverser.set((S) new TemporalVertex((Vertex) unwrappedTemporal, newContext));
-        } else if (unwrappedTemporal instanceof Edge) {
-            traverser.set((S) new TemporalEdge((Edge) unwrappedTemporal, newContext));
+        // Avoid allocating decorator wrappers when feeding directly into a terminal CountGlobalStep.
+        if (!(this.getNextStep() instanceof CountGlobalStep)) {
+            if (unwrappedTemporal instanceof VertexProperty) {
+                traverser.set((S) new TemporalVertexProperty<>((VertexProperty<?>) unwrappedTemporal, newContext));
+            } else if (unwrappedTemporal instanceof Vertex) {
+                traverser.set((S) new TemporalVertex((Vertex) unwrappedTemporal, newContext));
+            } else if (unwrappedTemporal instanceof Edge) {
+                traverser.set((S) new TemporalEdge((Edge) unwrappedTemporal, newContext));
+            }
         }
 
         return true;

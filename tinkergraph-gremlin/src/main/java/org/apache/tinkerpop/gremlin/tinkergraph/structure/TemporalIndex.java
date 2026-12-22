@@ -42,12 +42,22 @@ public interface TemporalIndex<T extends Element> {
      */
     List<T> getTemporal(String key, BiPredicate predicate, Object value);
 
+    default List<T> getTemporal(final String key, final BiPredicate predicate, final Object value,
+                                final Temporal.Quantifier quantifier) {
+        return getTemporal(key, predicate, value);
+    }
+
     /**
      * Retrieves candidate elements matching a Ligozat convex lattice interval {@code [\alpha, \beta] \subseteq \Pi(2,2)}
      * on {@code key}.
      */
     default List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
         return Collections.emptyList();
+    }
+
+    default List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation,
+                                      final Object value, final Temporal.Quantifier quantifier) {
+        return getTemporalConvex(key, intervalRelation, value);
     }
 
     /**
@@ -59,6 +69,11 @@ public interface TemporalIndex<T extends Element> {
         return -1;
     }
 
+    default int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value,
+                                               final Temporal.Quantifier quantifier) {
+        return estimateTemporalCandidateCount(key, predicate, value);
+    }
+
     /**
      * Estimates in O(log M) time the exact number of interval-index entries (plus unbounded/invalid entries)
      * that probing {@code key} for a convex {@code \Pi(2, 2)} relation against {@code value} would inspect.
@@ -66,6 +81,11 @@ public interface TemporalIndex<T extends Element> {
      */
     default int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
         return -1;
+    }
+
+    default int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation,
+                                                     final Object value, final Temporal.Quantifier quantifier) {
+        return estimateTemporalConvexCandidateCount(key, intervalRelation, value);
     }
 
     /**

@@ -282,6 +282,12 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
 
     @Override
     public List<T> getTemporal(final String key, final BiPredicate predicate, final Object value) {
+        return getTemporal(key, predicate, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public List<T> getTemporal(final String key, final BiPredicate predicate, final Object value,
+                               final Temporal.Quantifier quantifier) {
         graph.tx().readWrite();
         if (!(predicate instanceof Temporal)) {
             return get(key, value);
@@ -291,6 +297,7 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
             return Collections.emptyList();
         }
         final Temporal temporalOp = (Temporal) predicate;
+        final Temporal.Quantifier effectiveQuantifier = quantifier != null ? quantifier : Temporal.Quantifier.ALL;
         final TinkerTransaction tx = (TinkerTransaction) graph.tx();
         final long startSeq = tx.getStartSequence();
         tx.recordTemporalRead(this.indexClass, key,
@@ -312,7 +319,7 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         if (store != null) {
             tx.commitVisibilityLock.readLock().lock();
             try {
-                final Set<TinkerElementContainer<T>> committedMatches = store.query(temporalOp, queryLifetime);
+                final Set<TinkerElementContainer<T>> committedMatches = store.query(temporalOp, queryLifetime, effectiveQuantifier);
                 for (final TinkerElementContainer<T> container : committedMatches) {
                     if (container.isDeleted()) {
                         continue;
@@ -393,6 +400,12 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
 
     @Override
     public List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        return getTemporalConvex(key, intervalRelation, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public List<T> getTemporalConvex(final String key, final GeneralizedIntervalRelation intervalRelation,
+                                     final Object value, final Temporal.Quantifier quantifier) {
         graph.tx().readWrite();
         if (!TemporalIndex.supportsConvex(intervalRelation)) {
             return Collections.emptyList();
@@ -401,6 +414,7 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         if (queryLifetime == null || queryLifetime.isEmpty()) {
             return Collections.emptyList();
         }
+        final Temporal.Quantifier effectiveQuantifier = quantifier != null ? quantifier : Temporal.Quantifier.ALL;
         final TinkerTransaction tx = (TinkerTransaction) graph.tx();
         final long startSeq = tx.getStartSequence();
         tx.recordTemporalRead(this.indexClass, key,
@@ -421,7 +435,7 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
         if (store != null) {
             tx.commitVisibilityLock.readLock().lock();
             try {
-                final Set<TinkerElementContainer<T>> committedMatches = store.queryConvex(intervalRelation, queryLifetime);
+                final Set<TinkerElementContainer<T>> committedMatches = store.queryConvex(intervalRelation, queryLifetime, effectiveQuantifier);
                 for (final TinkerElementContainer<T> container : committedMatches) {
                     if (container.isDeleted()) {
                         continue;
@@ -542,6 +556,12 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
 
     @Override
     public int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value) {
+        return estimateTemporalCandidateCount(key, predicate, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public int estimateTemporalCandidateCount(final String key, final BiPredicate predicate, final Object value,
+                                              final Temporal.Quantifier quantifier) {
         if (!(predicate instanceof Temporal) || !TemporalIndex.supports(predicate)) {
             return -1;
         }
@@ -550,7 +570,8 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
             return 0;
         }
         final TemporalIndexCore<TinkerElementContainer<T>> store = committedTemporal.get(key);
-        int est = store == null ? 0 : store.estimateCandidateCount((Temporal) predicate, queryLifetime);
+        int est = store == null ? 0 : store.estimateCandidateCount((Temporal) predicate, queryLifetime,
+                quantifier != null ? quantifier : Temporal.Quantifier.ALL);
         final Map<String, Map<Object, TxTemporalEntry<T>>> perKey = txTemporal.get();
         final Map<Object, TxTemporalEntry<T>> txMap = perKey != null ? perKey.get(key) : null;
         if (txMap != null) {
@@ -561,6 +582,12 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
 
     @Override
     public int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation, final Object value) {
+        return estimateTemporalConvexCandidateCount(key, intervalRelation, value, Temporal.Quantifier.ALL);
+    }
+
+    @Override
+    public int estimateTemporalConvexCandidateCount(final String key, final GeneralizedIntervalRelation intervalRelation,
+                                                    final Object value, final Temporal.Quantifier quantifier) {
         if (!TemporalIndex.supportsConvex(intervalRelation)) {
             return -1;
         }
@@ -569,7 +596,8 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
             return 0;
         }
         final TemporalIndexCore<TinkerElementContainer<T>> store = committedTemporal.get(key);
-        final int est = store == null ? 0 : store.estimateConvexCandidateCount(intervalRelation, queryLifetime);
+        final int est = store == null ? 0 : store.estimateConvexCandidateCount(intervalRelation, queryLifetime,
+                quantifier != null ? quantifier : Temporal.Quantifier.ALL);
         if (est < 0) {
             return -1;
         }
