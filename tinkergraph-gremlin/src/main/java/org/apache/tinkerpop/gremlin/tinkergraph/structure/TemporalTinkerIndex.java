@@ -296,6 +296,18 @@ public class TemporalTinkerIndex<T extends Element> extends TinkerIndex<T> imple
                 quantifier != null ? quantifier : Temporal.Quantifier.ALL);
     }
 
+    @Override
+    public int getTotalTemporalIntervalCount(final String key) {
+        final TemporalIndexCore<T> store = temporalStores.get(key);
+        return store == null ? 0 : store.getTotalIntervalCount();
+    }
+
+    @Override
+    public int getIndexedTemporalElementCount(final String key) {
+        final TemporalIndexCore<T> store = temporalStores.get(key);
+        return store == null ? 0 : store.getIndexedEntryCount();
+    }
+
     @SuppressWarnings("unchecked")
     private TemporalIndexCore<T> ensureCustomTemporalStore(final String key) {
         synchronized (customStoreLock) {

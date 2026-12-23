@@ -132,6 +132,28 @@ public final class TinkerIndexHelper {
         return -1;
     }
 
+    public static int getTemporalIndexedIntervalCount(final AbstractTinkerGraph graph,
+                                                      final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                                      final String key) {
+        final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass)
+                ? graph.vertexIndex : graph.edgeIndex;
+        if (index instanceof TemporalIndex) {
+            return ((TemporalIndex<?>) index).getTotalTemporalIntervalCount(key);
+        }
+        return -1;
+    }
+
+    public static int getTemporalIndexedElementCount(final AbstractTinkerGraph graph,
+                                                     final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
+                                                     final String key) {
+        final Object index = org.apache.tinkerpop.gremlin.structure.Vertex.class.isAssignableFrom(elementClass)
+                ? graph.vertexIndex : graph.edgeIndex;
+        if (index instanceof TemporalIndex) {
+            return ((TemporalIndex<?>) index).getIndexedTemporalElementCount(key);
+        }
+        return -1;
+    }
+
     public static boolean canQueryTemporallyConvex(final AbstractTinkerGraph graph,
                                                    final Class<? extends org.apache.tinkerpop.gremlin.structure.Element> elementClass,
                                                    final org.apache.tinkerpop.gremlin.structure.temporal.GeneralizedIntervalRelation intervalRelation) {

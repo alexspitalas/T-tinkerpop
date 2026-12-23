@@ -69,12 +69,17 @@ public final class ExternalTemporalRangeIndexStrategy
     private static final Set<Class<? extends OptimizationStrategy>> PRIORS = Collections.singleton(
             TemporalAlgebraicOptimizationStrategy.class);
 
+    public static final long DEFAULT_MAX_ESTIMATED_HITS = 25_000L;
+
     private final String startProperty;
     private final String endProperty;
     private final boolean forVertices;
     private final boolean forEdges;
     private final boolean useDateValues;
     private final long maxQuerySpanMillis;
+    private final ExternalTemporalCardinalityEstimator cardinalityEstimator;
+    private final long maxEstimatedHits;
+    private final double maxSelectivity;
 
     private ExternalTemporalRangeIndexStrategy(final Builder builder) {
         this.startProperty = builder.startProperty;
@@ -83,6 +88,9 @@ public final class ExternalTemporalRangeIndexStrategy
         this.forEdges = builder.forEdges;
         this.useDateValues = builder.useDateValues;
         this.maxQuerySpanMillis = builder.maxQuerySpanMillis;
+        this.cardinalityEstimator = builder.cardinalityEstimator;
+        this.maxEstimatedHits = builder.maxEstimatedHits;
+        this.maxSelectivity = builder.maxSelectivity;
     }
 
     public static Builder build() {
@@ -99,6 +107,18 @@ public final class ExternalTemporalRangeIndexStrategy
 
     public long getMaxQuerySpanMillis() {
         return maxQuerySpanMillis;
+    }
+
+    public ExternalTemporalCardinalityEstimator getCardinalityEstimator() {
+        return cardinalityEstimator;
+    }
+
+    public long getMaxEstimatedHits() {
+        return maxEstimatedHits;
+    }
+
+    public double getMaxSelectivity() {
+        return maxSelectivity;
     }
 
     @Override
@@ -139,7 +159,7 @@ public final class ExternalTemporalRangeIndexStrategy
             }
             // Check if this HasStep itself carries an indexable TemporalP container.
             final List<HasContainer> injected = extractPreFiltersFromHasStep(hasStep);
-            if (!injected.isEmpty()) {
+            if (shouldPushDown(returnClass, injected)) {
                 insertBefore(traversal, hasStep, injected);
                 return;
             }
@@ -149,10 +169,35 @@ public final class ExternalTemporalRangeIndexStrategy
         if (cursor instanceof AllenFilterStep) {
             final AllenFilterStep<?, ?> allenStep = (AllenFilterStep<?, ?>) cursor;
             final List<HasContainer> injected = extractPreFiltersFromAllen(allenStep);
-            if (!injected.isEmpty()) {
+            if (shouldPushDown(returnClass, injected)) {
                 insertBefore(traversal, allenStep, injected);
             }
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean shouldPushDown(final Class<?> returnClass, final List<HasContainer> injected) {
+        if (injected == null || injected.isEmpty()) {
+            return false;
+        }
+        if (cardinalityEstimator == null) {
+            return true;
+        }
+        final Class<? extends Element> elemClass = (Class<? extends Element>) returnClass;
+        final long estHits = cardinalityEstimator.estimateCandidates(elemClass, injected);
+        if (estHits < 0L) {
+            return true;
+        }
+        if (estHits > maxEstimatedHits) {
+            return false;
+        }
+        if (maxSelectivity < 1.0d) {
+            final long pop = cardinalityEstimator.getPopulationCount(elemClass);
+            if (pop > 0L && ((double) estHits / (double) pop) > maxSelectivity) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -364,6 +409,9 @@ public final class ExternalTemporalRangeIndexStrategy
         private boolean forEdges = true;
         private boolean useDateValues = true;
         private long maxQuerySpanMillis = Long.MAX_VALUE;
+        private ExternalTemporalCardinalityEstimator cardinalityEstimator = null;
+        private long maxEstimatedHits = DEFAULT_MAX_ESTIMATED_HITS;
+        private double maxSelectivity = 1.0d;
 
         private Builder() {}
 
@@ -394,13 +442,46 @@ public final class ExternalTemporalRangeIndexStrategy
 
         /**
          * Optional bounding-box query span threshold (in milliseconds) above which two-sided range
-         * pre-filters are skipped so broad scans avoid external-index deep-pagination cliffs.
+         * pre-filters are skipped when no {@link ExternalTemporalCardinalityEstimator} is configured.
          */
         public Builder maxQuerySpanMillis(final long maxQuerySpanMillis) {
             if (maxQuerySpanMillis <= 0L) {
                 throw new IllegalArgumentException("maxQuerySpanMillis must be > 0");
             }
             this.maxQuerySpanMillis = maxQuerySpanMillis;
+            return this;
+        }
+
+        /**
+         * Attaches a skew-immune cardinality estimator (such as {@link SampledTemporalCardinalityEstimator})
+         * to guard every pushed-down bounding-box predicate against external-index pagination cliffs.
+         */
+        public Builder cardinalityEstimator(final ExternalTemporalCardinalityEstimator cardinalityEstimator) {
+            this.cardinalityEstimator = cardinalityEstimator;
+            return this;
+        }
+
+        /**
+         * Maximum estimated external-index hit count above which pushdown is skipped in favor of a
+         * sequential backend scan (default {@value DEFAULT_MAX_ESTIMATED_HITS}). Effective only when
+         * a {@link #cardinalityEstimator(ExternalTemporalCardinalityEstimator)} is configured.
+         */
+        public Builder maxEstimatedHits(final long maxEstimatedHits) {
+            if (maxEstimatedHits <= 0L) {
+                throw new IllegalArgumentException("maxEstimatedHits must be > 0");
+            }
+            this.maxEstimatedHits = maxEstimatedHits;
+            return this;
+        }
+
+        /**
+         * Optional maximum estimated selectivity fraction {@code (0, 1]} above which pushdown is skipped.
+         */
+        public Builder maxSelectivity(final double maxSelectivity) {
+            if (maxSelectivity <= 0.0d || maxSelectivity > 1.0d || Double.isNaN(maxSelectivity)) {
+                throw new IllegalArgumentException("maxSelectivity must be in (0, 1]");
+            }
+            this.maxSelectivity = maxSelectivity;
             return this;
         }
 

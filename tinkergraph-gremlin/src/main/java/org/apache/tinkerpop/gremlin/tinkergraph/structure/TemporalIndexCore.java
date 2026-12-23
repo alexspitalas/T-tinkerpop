@@ -662,6 +662,27 @@ final class TemporalIndexCore<K> {
         }
     }
 
+    int getTotalIntervalCount() {
+        lock.readLock().lock();
+        try {
+            return tree.totalEntries();
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /**
+     * Number of distinct entries holding at least one bounded interval in the tree (excludes unbounded/invalid).
+     */
+    int getIndexedEntryCount() {
+        lock.readLock().lock();
+        try {
+            return Math.max(0, indexedLifetimes.size() - unboundedElements.size());
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
     void clear() {
         lock.writeLock().lock();
         try {

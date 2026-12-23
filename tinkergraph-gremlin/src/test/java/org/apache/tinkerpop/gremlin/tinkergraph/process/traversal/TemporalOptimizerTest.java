@@ -298,16 +298,24 @@ public class TemporalOptimizerTest {
     }
 
     @Test
-    public void shouldScaleEffectiveCostRatioAboveL3ThresholdForDramResidentTrees() {
-        final double base = 1.33d;
-        // Below or at 2^21 (~2.1M elements), L3-calibrated ratio is unchanged
-        assertEquals(base, TinkerGraphStep.computeEffectiveCostRatio(base, 500_000), 1e-9);
-        assertEquals(base, TinkerGraphStep.computeEffectiveCostRatio(base, 1 << 21), 1e-9);
-        // At 21.14M edges (LDBC SF1), DRAM pointer-chasing penalty raises effective ratio (~2.88),
-        // causing 39.4% selectivity (8.32M candidates) to route to SCAN while 0.20% stays INDEX
-        final double sf1Ratio = TinkerGraphStep.computeEffectiveCostRatio(base, 21_140_212);
-        assertTrue("Expected SF1 effective cost ratio > 2.8, got " + sf1Ratio, sf1Ratio > 2.8d && sf1Ratio < 3.0d);
-        assertTrue("39.4% selectivity must exceed scan threshold", 8_320_000 * sf1Ratio >= 21_140_212);
-        assertTrue("0.20% selectivity must remain indexed", 41_700 * sf1Ratio < 21_140_212);
+    public void shouldScaleEffectiveCostRatioWithTreeSizeAndIntervalMultiplicity() {
+        final double cStep = TemporalIndexOptimizationStrategy.DEFAULT_COST_RATIO;
+        final double cIv = TemporalIndexOptimizationStrategy.DEFAULT_INTERVAL_COST;
+        // Per-candidate ratio grows smoothly with log2(M) for single-interval graphs (no cache-size thresholds)
+        final double r200k = TinkerGraphStep.computeEffectiveCostRatio(cStep, cIv, 200_000, 1.0d);
+        final double rSf1 = TinkerGraphStep.computeEffectiveCostRatio(cStep, cIv, 21_140_212, 1.0d);
+        assertTrue(rSf1 > r200k);
+        // LDBC SF1 (k=1, M=21.14M): 39.4% Intersects (8.32M candidates) routes to SCAN, 0.20% Before stays INDEX
+        assertTrue("39.4% selectivity must exceed scan threshold", 8_320_000 * rSf1 >= 21_140_212);
+        assertTrue("0.20% selectivity must remain indexed", 41_700 * rSf1 < 21_140_212);
+        // Multi-interval candidates are cheaper per interval entry: ratio falls as k grows at fixed N
+        final double rK3 = TinkerGraphStep.computeEffectiveCostRatio(cStep, cIv, 1_500_000, 3.0d);
+        final double rK25 = TinkerGraphStep.computeEffectiveCostRatio(cStep, cIv, 5_000_000, 25.0d);
+        assertTrue(rK25 < rK3 && rK3 < rSf1);
+        // N=500K, k=3 (Fig. 4): 25% (~375K interval hits) stays INDEX, 50% (~750K) routes to SCAN
+        assertTrue(375_000 * rK3 < 500_000);
+        assertTrue(750_000 * rK3 >= 500_000);
+        // Degenerate inputs are clamped (M >= 2, k >= 1)
+        assertEquals(cIv + cStep, TinkerGraphStep.computeEffectiveCostRatio(cStep, cIv, 0, 0.0d), 1e-9);
     }
 }

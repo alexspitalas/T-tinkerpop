@@ -89,6 +89,23 @@ public interface TemporalIndex<T extends Element> {
     }
 
     /**
+     * Returns the total number of indexed interval entries {@code M} stored for {@code key} in O(1) time,
+     * or {@code -1} if unavailable. Used by the cost model to evaluate tree traversal depth {@code log2(M)}.
+     */
+    default int getTotalTemporalIntervalCount(final String key) {
+        return -1;
+    }
+
+    /**
+     * Returns the number of distinct elements holding bounded intervals for {@code key} in O(1) time, or
+     * {@code -1} if unavailable. Together with {@link #getTotalTemporalIntervalCount(String)} this yields the
+     * mean interval multiplicity {@code k = M / N_idx} used by the cost model.
+     */
+    default int getIndexedTemporalElementCount(final String key) {
+        return -1;
+    }
+
+    /**
      * Synchronizes the element's effective open-world {@link Lifetime} with the
      * {@link Lifetime#TEMPORAL_INTERVALS} index if that key is currently indexed.
      */

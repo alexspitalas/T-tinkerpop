@@ -71,6 +71,7 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
     private boolean temporalIndexEnabled = false;
     private boolean temporalCostBased = true;
     private double temporalCostRatio = TemporalIndexOptimizationStrategy.DEFAULT_COST_RATIO;
+    private double temporalIntervalCost = TemporalIndexOptimizationStrategy.DEFAULT_INTERVAL_COST;
     private boolean lastExecutionUsedTemporalIndex = false;
     /**
      * List of iterators opened by this step.
@@ -78,13 +79,19 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
     private List<Iterator> iterators = new ArrayList<>();
 
     public void enableTemporalIndex() {
-        enableTemporalIndex(true, TemporalIndexOptimizationStrategy.DEFAULT_COST_RATIO);
+        enableTemporalIndex(true, TemporalIndexOptimizationStrategy.DEFAULT_COST_RATIO,
+                TemporalIndexOptimizationStrategy.DEFAULT_INTERVAL_COST);
     }
 
     public void enableTemporalIndex(final boolean costBased, final double costRatio) {
+        enableTemporalIndex(costBased, costRatio, TemporalIndexOptimizationStrategy.DEFAULT_INTERVAL_COST);
+    }
+
+    public void enableTemporalIndex(final boolean costBased, final double costRatio, final double intervalCost) {
         this.temporalIndexEnabled = true;
         this.temporalCostBased = costBased;
         this.temporalCostRatio = costRatio;
+        this.temporalIntervalCost = intervalCost;
     }
 
     public boolean isTemporalIndexEnabled() {
@@ -321,7 +328,15 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
             final int totalElements = Vertex.class.isAssignableFrom(indexedClass)
                     ? graph.getVerticesCount() : graph.getEdgesCount();
             if (totalElements > 0) {
-                final double effectiveRatio = computeEffectiveCostRatio(this.temporalCostRatio, totalElements);
+                final int indexedIntervals = TinkerIndexHelper.getTemporalIndexedIntervalCount(
+                        graph, indexedClass, best.key);
+                final int indexedElements = TinkerIndexHelper.getTemporalIndexedElementCount(
+                        graph, indexedClass, best.key);
+                final int treeEntries = indexedIntervals > 0 ? indexedIntervals : totalElements;
+                final double meanMultiplicity = (indexedIntervals > 0 && indexedElements > 0)
+                        ? (double) indexedIntervals / indexedElements : 1.0d;
+                final double effectiveRatio = computeEffectiveCostRatio(
+                        this.temporalCostRatio, this.temporalIntervalCost, treeEntries, meanMultiplicity);
                 if (best.estimatedCandidates * effectiveRatio >= totalElements) {
                     return null;
                 }
@@ -332,17 +347,19 @@ public final class TinkerGraphStep<S, E extends Element> extends GraphStep<S, E>
     }
 
     /**
-     * Adjusts the base probe-to-scan cost ratio for DRAM-resident pointer-chasing amplification once the
-     * graph exceeds the L3-cache threshold ({@code 2^21} elements, ~2.1M): below {@code 2^21}, returns
-     * {@code baseRatio} unchanged; above {@code 2^21}, scales linearly with excess tree depth
-     * {@code (log2(N) - 21)}.
+     * Effective cost of one candidate interval entry returned by an index probe, relative to evaluating one
+     * element in a sequential scan: {@code c_iv + c_step * log2(max(M, 2)) / k}. Each visited interval entry
+     * costs {@code c_iv} (in-order tree visit and bound check); each distinct candidate element (about
+     * {@code R_cand / k} of them, with {@code k = M / N_idx} the mean interval multiplicity) additionally costs
+     * {@code c_step * log2(M)} for random access, de-duplication, and exact post-filtering, where the
+     * {@code log2(M)} factor tracks how probe locality degrades as the tree grows. No cache-size thresholds
+     * are involved.
      */
-    public static double computeEffectiveCostRatio(final double baseRatio, final int totalElements) {
-        if (totalElements <= (1 << 21)) {
-            return baseRatio;
-        }
-        final double excessDepth = (Math.log(totalElements) / Math.log(2.0d)) - 21.0d;
-        return baseRatio * (1.0d + 0.35d * excessDepth);
+    public static double computeEffectiveCostRatio(final double stepCost, final double intervalCost,
+                                                   final int totalIndexedIntervals, final double meanMultiplicity) {
+        final int effectiveM = Math.max(totalIndexedIntervals, 2);
+        final double k = Math.max(1.0d, meanMultiplicity);
+        return intervalCost + stepCost * (Math.log(effectiveM) / Math.log(2.0d)) / k;
     }
 
     private Lifetime findNextTemporalViewWindow() {
