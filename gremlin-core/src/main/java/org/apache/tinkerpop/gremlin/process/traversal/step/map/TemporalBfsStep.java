@@ -246,6 +246,9 @@ public class TemporalBfsStep extends ScalarMapStep<Vertex, Map<Vertex, Long>> im
      * zero-overhead direct pointer adjacency loop on in-memory TinkerGraph.
      */
     private boolean shouldBatchExternalFrontier() {
+        if ("false".equalsIgnoreCase(System.getProperty("tinkerpop.tbfs.batched"))) {
+            return false;
+        }
         final Optional<Graph> graphOpt = this.getTraversal().getGraph();
         if (!graphOpt.isPresent()) {
             return false;
