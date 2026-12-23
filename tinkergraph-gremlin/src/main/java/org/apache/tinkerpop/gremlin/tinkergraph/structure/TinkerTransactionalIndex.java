@@ -621,7 +621,13 @@ final class TinkerTransactionalIndex<T extends TinkerElement> extends AbstractTi
     @Override
     public int getIndexedTemporalElementCount(final String key) {
         final TemporalIndexCore<TinkerElementContainer<T>> store = committedTemporal.get(key);
-        return store == null ? 0 : store.getIndexedEntryCount();
+        int total = store == null ? 0 : store.getIndexedEntryCount();
+        final Map<String, Map<Object, TxTemporalEntry<T>>> perKey = txTemporal.get();
+        final Map<Object, TxTemporalEntry<T>> txMap = perKey != null ? perKey.get(key) : null;
+        if (txMap != null) {
+            total = (int) Math.min(Integer.MAX_VALUE, (long) total + txMap.size());
+        }
+        return total;
     }
 
     private boolean matchesSnapshotTemporal(final T snapshot,
